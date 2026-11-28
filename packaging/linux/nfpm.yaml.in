@@ -13,7 +13,7 @@ name: cdj3k-emu
 version: ${VERSION}
 arch: ${ARCH}
 platform: linux
-maintainer: nsaintot <nsaintot@le-cluster.com>
+maintainer: NTSR Division <maintainer@ntsr-division.com>
 description: |
   Pioneer CDJ-3000 and CDJ-3000X emulator.
   Runs the player's own firmware under a patched QEMU, with the deck's
@@ -21,7 +21,7 @@ description: |
   No firmware is included: the setup window extracts it from an update
   package you supply.
 vendor: cdj3k-emu
-homepage: https://github.com/nsaintot/cdj3k-emu
+homepage: https://github.com/ntsr-division/cdj3k-emu
 license: MIT OR Apache-2.0
 
 contents:
