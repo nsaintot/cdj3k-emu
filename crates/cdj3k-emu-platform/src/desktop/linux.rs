@@ -6,6 +6,13 @@
 //! (`set_surface_aspect_ratio`, from winit/patches), or by the X11 window
 //! manager through `WM_NORMAL_HINTS`. The settle snap in the parent module
 //! stays behind it, for a window that comes up at the wrong shape.
+//!
+//! The X11 hint gives the shape of the whole client area at the current
+//! height, with no base size. Mutter, Muffin, Metacity and Marco ignore the
+//! ICCCM base size in the aspect constraint, so a chassis ratio with the strip
+//! as base disagrees with the settle snap by the strip's height, and each
+//! correction shrinks the window, or grows it while a move holds the
+//! constraint off.
 
 use std::sync::Mutex;
 
@@ -62,14 +69,52 @@ pub fn apply_resize_constraints(
     let ratio = Ratio::of(ref_canvas);
     match frame.window_handle().map(|h| h.as_raw()) {
         Ok(RawWindowHandle::Wayland(h)) => wayland::hold(h.surface, ratio),
-        Ok(RawWindowHandle::Xlib(h)) => x11::hold(h.window as u32, ratio),
-        Ok(RawWindowHandle::Xcb(h)) => x11::hold(h.window.get(), ratio),
+        Ok(RawWindowHandle::Xlib(h)) => x11_hold(ctx, h.window as u32, ref_canvas),
+        Ok(RawWindowHandle::Xcb(h)) => x11_hold(ctx, h.window.get(), ref_canvas),
         _ => {}
     }
     if let Some(canvas) = ref_canvas {
         super::snap_when_settled(ctx, state, canvas);
         super::frame_store::observe(ctx);
     }
+}
+
+/// Hold an X11 window to the client shape the settle snap converges on at the
+/// current height, or release it with `None`. The shape is kept while the
+/// window is maximized or full screen, where the window manager ignores it.
+fn x11_hold(ctx: &egui::Context, window: u32, ref_canvas: Option<(f32, f32)>) {
+    let Some(canvas) = ref_canvas else {
+        x11::hold(window, None);
+        return;
+    };
+    let whole_screen = ctx.input(|i| {
+        let v = i.viewport();
+        v.maximized == Some(true) || v.fullscreen == Some(true)
+    });
+    if whole_screen {
+        return;
+    }
+    let ppp = ctx.pixels_per_point();
+    let height = ctx.content_rect().height();
+    if let Some(shape) = x11_shape(canvas, height, crate::menu::in_window_bar_height(), ppp) {
+        x11::hold(window, Some(shape));
+    }
+}
+
+/// The client shape in physical pixels for a window `height` points tall: the
+/// chassis width for the height below the strip, over the whole height.
+/// `None` for a window no taller than the strip.
+fn x11_shape((ref_w, ref_h): (f32, f32), height: f32, bar: f32, ppp: f32) -> Option<Ratio> {
+    if ref_w <= 0.0 || ref_h <= 0.0 || height <= bar {
+        return None;
+    }
+    let width = ((height - bar) * ref_w / ref_h * ppp).round() as u32;
+    let height = (height * ppp).round() as u32;
+    (width > 0 && height > 0).then_some(Ratio {
+        width,
+        height,
+        base_height: 0,
+    })
 }
 
 /// Show a file in the host's file manager, selected rather than opened.
@@ -149,11 +194,9 @@ mod x11 {
             .as_ref()
     }
 
-    /// Set the minimum and maximum aspect to the same ratio, with the strip as
-    /// the base size, because ICCCM applies the aspect to the size minus the
-    /// base. The existing hints
-    /// are read first and kept, since winit writes the min and max sizes into
-    /// the same property.
+    /// Set the minimum and maximum aspect to the same ratio. The existing
+    /// hints are read first and kept, since winit writes the min and max sizes
+    /// into the same property. A base size from an earlier hint is cleared.
     pub(super) fn hold(window: u32, ratio: Option<Ratio>) {
         let key = u64::from(window);
         if already_applied(key, ratio) {
@@ -172,7 +215,7 @@ mod x11 {
                 Some(r) => {
                     let aspect = AspectRatio::new(r.width as i32, r.height as i32);
                     hints.aspect = Some((aspect, aspect));
-                    hints.base_size = Some((0, r.base_height as i32));
+                    hints.base_size = None;
                 }
                 None => {
                     hints.aspect = None;
@@ -260,6 +303,23 @@ mod tests {
                 assert_eq!(fit(once.width, once.height), once, "{w}x{h}");
             }
         }
+    }
+
+    /// The X11 shape matches the size the settle snap asks for, so the window
+    /// manager accepts the snap as it is.
+    #[test]
+    fn x11_shape_is_the_snap_target() {
+        let r = super::x11_shape((1600.0, 1000.0), 669.0, 44.0, 1.0).unwrap();
+        assert_eq!((r.width, r.height, r.base_height), (1000, 669, 0));
+        let r = super::x11_shape((1600.0, 1000.0), 669.0, 44.0, 2.0).unwrap();
+        assert_eq!((r.width, r.height), (2000, 1338));
+    }
+
+    /// A window no taller than the strip, or an empty canvas, has no shape.
+    #[test]
+    fn x11_shape_needs_a_chassis() {
+        assert!(super::x11_shape((1600.0, 1000.0), 44.0, 44.0, 1.0).is_none());
+        assert!(super::x11_shape((0.0, 1000.0), 669.0, 44.0, 1.0).is_none());
     }
 
     /// A size no taller than the strip, or a ratio with a zero side, is
