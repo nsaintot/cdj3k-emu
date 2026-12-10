@@ -296,6 +296,17 @@ pub const MOSI: MosiMap = MosiMap {
     },
 };
 
+/// The player's one LED part. Its blue die shows as an azure through the
+/// diffuser, and its white point `44 78 7f` reduces the red die, which is the
+/// strongest. White balance applies to whites only, so saturated colours stay
+/// on the bare dies.
+pub const PAD_LED: LedProfile = LedProfile {
+    dies: AZURE_BLUE_DIES,
+    gamma: 1.0,
+    white: [0x44, 0x78, 0x7f],
+    balance_whites_only: true,
+};
+
 pub const SPEC: ModelSpec = ModelSpec {
     title: "CDJ-3000",
     slug: "cdj3k",
@@ -311,14 +322,7 @@ pub const SPEC: ModelSpec = ModelSpec {
     firmware_file_names: &["CDJ3K"],
     miso: &Miso,
     mosi: &MOSI,
-    // The player uses one LED part throughout. Its white point `44 78 7f`
-    // reduces the red die, which is the strongest.
-    leds: LedProfiles::uniform(LedProfile {
-        dies: AZURE_BLUE_DIES,
-        gamma: 1.0,
-        white: [0x44, 0x78, 0x7f],
-        balance_whites_only: true,
-    }),
+    leds: LedProfiles::uniform(PAD_LED),
     jog_brake: JogBrake::Adjustable,
     controls: Controls {
         beat_loop_encoder: false,

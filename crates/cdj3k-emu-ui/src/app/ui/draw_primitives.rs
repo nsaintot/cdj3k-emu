@@ -90,6 +90,53 @@ pub(in crate::app) fn paint_double_circle_ring(
     });
 }
 
+/// How far a ring lamp's light spreads past each edge of the lit ring, in
+/// reference units of the CDJ-3000 browse pod.
+pub(in crate::app) const RING_GLOW_SPREAD_REF: f32 = 55.0;
+/// The opacity of a ring lamp's light at the lit ring's edge.
+const RING_GLOW_PEAK: f32 = 0.6;
+/// How fast the light fades: its opacity at `x` of the spread past the edge
+/// is the peak times `exp(-RING_GLOW_FALLOFF * x * x)`.
+const RING_GLOW_FALLOFF: f32 = 3.5;
+/// Rings the light is drawn with; more rings make smoother steps.
+const RING_GLOW_STEPS: usize = 16;
+
+/// Paints a lit ring lamp: a solid ring of width `core_w` centred on
+/// `radius`, and its light, which spreads `spread` past each edge and fades
+/// out. Controls painted after it cover its inner side.
+pub(in crate::app) fn paint_ring_glow(
+    painter: &egui::Painter,
+    centre: Pos2,
+    radius: f32,
+    core_w: f32,
+    spread: f32,
+    colour: Color32,
+) {
+    // Ring k reaches k/STEPS of the spread past the edge, so a point in step
+    // j lies under rings j..=STEPS. Each ring's opacity makes their
+    // combined opacity in step j match the falloff at the middle of step j.
+    let target = |j: usize| {
+        let x = (j as f32 - 0.5) / RING_GLOW_STEPS as f32;
+        RING_GLOW_PEAK * (-RING_GLOW_FALLOFF * x * x).exp()
+    };
+    for k in (1..=RING_GLOW_STEPS).rev() {
+        let clear_here = 1.0 - target(k);
+        let clear_beyond = if k == RING_GLOW_STEPS {
+            1.0
+        } else {
+            1.0 - target(k + 1)
+        };
+        let alpha = 1.0 - clear_here / clear_beyond;
+        let width = core_w + 2.0 * spread * k as f32 / RING_GLOW_STEPS as f32;
+        painter.circle_stroke(
+            centre,
+            radius,
+            Stroke::new(width, colour.gamma_multiply(alpha)),
+        );
+    }
+    painter.circle_stroke(centre, radius, Stroke::new(core_w, colour));
+}
+
 /// Paints what `collect` adds to a fresh [`ShapeList`].
 fn paint_collected(painter: &egui::Painter, collect: impl FnOnce(&mut ShapeList)) {
     let mut list = ShapeList::default();

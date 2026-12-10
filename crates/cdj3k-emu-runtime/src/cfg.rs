@@ -8,8 +8,9 @@
 //!
 //!   Host to guest
 //!     usb attach              - run /usr/sbin/usb-external-attach.sh
-//!     usb detach              - notify EP122 through /proc/udev_usb1 and
-//!                               lazily unmount the drive
+//!     usb detach [<n>]        - notify the app through /proc/udev_usb1, wait
+//!                               for it to close its files, then sync and
+//!                               unmount the drive
 //!     set <name> <value>      - write to a whitelisted sysfs param
 //!     get <name>              - request a `param` response
 //!     pc_link on|off          - start or stop the PC Link bridge service
@@ -20,11 +21,14 @@
 //!
 //!   Guest to host
 //!     usb_state <0|1>         - emitted by the in-guest USB hooks
+//!     usb_detached [<n>]      - the answer to `usb detach`, once the drive is
+//!                               unmounted; it repeats the request's number
 //!     param <name> <value>    - response to `get` or unsolicited push
 //!     latency <g>,<h>,<t>     - pushed every 3s by cdj3k-cfgd
 //!     pc_link on|off          - confirms a `pc_link` command
 //!     pc_link on_failed|off_failed - systemctl returned non-zero
-//!     pong                    - the answer to `ping`
+//!     pong [usb_detached]     - the answer to `ping`; `usb_detached` says that
+//!                               cfgd answers `usb detach`
 //!     mods off|pending        - the boot has no mods / the runner has not finished
 //!     mods begin, mod <name> …, mods end
 //!                             - the runner's report ([`crate::mods_report::ModOutcome`])
@@ -39,7 +43,7 @@ use cdj3k_emu_platform::local_socket::LocalStream as UnixStream;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -67,6 +71,12 @@ pub struct Latency {
 struct Shared {
     /// The latest USB mount state from the guest; `true` means mounted.
     usb_state: Option<bool>,
+    /// The highest request number that `usb_detached <n>` has answered.
+    usb_detached: u64,
+    /// The number of the last `usb detach <n>` sent.
+    usb_detach_sent: u64,
+    /// Set when cfgd's `pong` says that it answers `usb detach`.
+    answers_usb_detach: bool,
     /// The latest latency push.
     latency: Option<Latency>,
     /// The latest `param <name> <value>` response for each name.
@@ -101,6 +111,8 @@ struct Shared {
 #[derive(Clone)]
 pub struct CfgClient {
     shared: Arc<Mutex<Shared>>,
+    /// Notified when `Shared::usb_detached` changes.
+    usb_detached_changed: Arc<Condvar>,
 }
 
 impl CfgClient {
@@ -109,12 +121,14 @@ impl CfgClient {
     pub fn new(sock_dir: &std::path::Path) -> Self {
         let sock_path = sock_dir.join("cfg.sock");
         let shared = Arc::new(Mutex::new(Shared::default()));
+        let usb_detached_changed = Arc::new(Condvar::new());
 
         let path = sock_path.clone();
         let weak = Arc::downgrade(&shared);
+        let changed = Arc::clone(&usb_detached_changed);
         thread::Builder::new()
             .name("cfg-stream".into())
-            .spawn(move || reader_loop(path, weak))
+            .spawn(move || reader_loop(path, weak, &changed))
             .expect("the cfg-stream thread should start");
 
         let weak = Arc::downgrade(&shared);
@@ -123,7 +137,10 @@ impl CfgClient {
             .spawn(move || ping_loop(weak))
             .expect("the cfg-ping thread should start");
 
-        Self { shared }
+        Self {
+            shared,
+            usb_detached_changed,
+        }
     }
 
     /// Most recently received guest USB mount state (`Some(true/false)`),
@@ -231,10 +248,40 @@ impl CfgClient {
         self.send_line("usb attach\n")
     }
 
-    /// Send `usb detach\n`. cfgd tells EP122 through `/proc/udev_usb1` to
-    /// close its files, then lazily unmounts the drive.
-    pub fn usb_detach(&self) -> std::io::Result<()> {
-        self.send_line("usb detach\n")
+    /// Send `usb detach <n>` and wait up to `timeout` for cfgd's
+    /// `usb_detached <n>`. Returns `false` when that answer did not arrive in
+    /// time; an answer to an earlier request does not count.
+    pub fn usb_detach(&self, timeout: Duration) -> bool {
+        let seq = {
+            let Ok(mut s) = self.shared.lock() else {
+                return false;
+            };
+            s.usb_detach_sent += 1;
+            s.usb_detach_sent
+        };
+        if self.send_line(&format!("usb detach {seq}\n")).is_err() {
+            return false;
+        }
+        let Ok(s) = self.shared.lock() else {
+            return false;
+        };
+        self.usb_detached_changed
+            .wait_timeout_while(s, timeout, |s| s.usb_detached < seq)
+            .is_ok_and(|(s, _)| s.usb_detached >= seq)
+    }
+
+    /// Send `usb detach` without a number, for a cfgd that does not answer it.
+    pub fn usb_detach_unanswered(&self) {
+        let _ = self.send_line("usb detach\n");
+    }
+
+    /// `true` when cfgd answers `usb detach` with `usb_detached`. A guest
+    /// installed by an older build does not.
+    pub fn answers_usb_detach(&self) -> bool {
+        self.shared
+            .lock()
+            .map(|s| s.answers_usb_detach)
+            .unwrap_or(false)
     }
 
     /// Turn the PC Link bridge in the guest on or off. When `on` is true, this
@@ -290,7 +337,11 @@ impl CfgClient {
 /// Connect to the socket, read cfgd's lines, and reconnect after QEMU exits.
 /// The loop ends once the client is dropped, because QEMU serves one
 /// connection on the socket.
-fn reader_loop(sock_path: PathBuf, shared: std::sync::Weak<Mutex<Shared>>) {
+fn reader_loop(
+    sock_path: PathBuf,
+    shared: std::sync::Weak<Mutex<Shared>>,
+    usb_detached_changed: &Condvar,
+) {
     loop {
         if shared.strong_count() == 0 {
             return;
@@ -328,7 +379,9 @@ fn reader_loop(sock_path: PathBuf, shared: std::sync::Weak<Mutex<Shared>>) {
             let Some(shared) = shared.upgrade() else {
                 return;
             };
-            handle_line(&line, &shared);
+            if handle_line(&line, &shared) {
+                usb_detached_changed.notify_all();
+            }
         }
 
         // The connection closed. Drop the writer and clear the pc_link reply,
@@ -342,6 +395,7 @@ fn reader_loop(sock_path: PathBuf, shared: std::sync::Weak<Mutex<Shared>>) {
             s.guest_ready = false;
             s.pc_link_state = None;
             s.pc_link_failures = 0;
+            s.answers_usb_detach = false;
             s.mods = ModsReport::Unknown;
             s.mods_partial = None;
             s.mod_logs_partial.clear();
@@ -436,5 +490,40 @@ mod tests {
             lines.push(line);
         }
         assert_eq!(lines, ["a", "", "b", "c"]);
+    }
+
+    #[test]
+    fn usb_detach_waits_for_the_answer_to_its_own_request() {
+        let client = CfgClient::new(&std::env::temp_dir().join("cdj3k-cfg-test-no-socket"));
+        let shared = Arc::clone(&client.shared);
+        let changed = Arc::clone(&client.usb_detached_changed);
+        let feed = move |line: &str| {
+            if handle_line(line, &shared) {
+                changed.notify_all();
+            }
+        };
+        {
+            let mut s = client.shared.lock().unwrap();
+            s.usb_detach_sent = 4;
+            s.usb_detached = 3;
+        }
+        // The answer to request 4 arrives late; request 5 gets none.
+        feed("usb_detached 4");
+        assert!(!client.usb_detach(Duration::from_millis(50)));
+
+        let feeder = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(20));
+            feed("usb_detached 5");
+            thread::sleep(Duration::from_millis(20));
+            feed("usb_detached 6");
+        });
+        let started = Instant::now();
+        assert!(client.usb_detach(Duration::from_secs(5)));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        feeder.join().unwrap();
+        assert_eq!(
+            client.shared.lock().unwrap().pending,
+            ["usb detach 5\n", "usb detach 6\n"]
+        );
     }
 }

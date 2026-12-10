@@ -17,8 +17,10 @@ type Handler = fn(&str, &mut Shared);
 
 /// Each guest message's prefix and its handler. No prefix is the start of
 /// another, so at most one entry matches a line.
-const MESSAGES: [(&str, Handler); 9] = [
+const MESSAGES: [(&str, Handler); 11] = [
     ("usb_state ", on_usb_state),
+    ("usb_detached", on_usb_detached),
+    ("pong", on_pong),
     ("latency ", on_latency),
     ("param ", on_param),
     ("log_begin ", on_log_begin),
@@ -30,11 +32,12 @@ const MESSAGES: [(&str, Handler); 9] = [
 ];
 
 /// Apply one line from cfgd. Any line, even an unknown one, proves cfgd is
-/// reading, so it first releases the queued commands.
-pub(super) fn handle_line(line: &str, shared: &Arc<Mutex<Shared>>) {
+/// reading, so it first releases the queued commands. Returns `true` when the
+/// line raised `Shared::usb_detached`.
+pub(super) fn handle_line(line: &str, shared: &Arc<Mutex<Shared>>) -> bool {
     let line = line.trim();
     if line.is_empty() {
-        return;
+        return false;
     }
     flush_pending(shared);
 
@@ -42,16 +45,32 @@ pub(super) fn handle_line(line: &str, shared: &Arc<Mutex<Shared>>) {
         .iter()
         .find_map(|(prefix, handler)| Some((line.strip_prefix(prefix)?, handler)))
     else {
-        return;
+        return false;
     };
-    if let Ok(mut s) = shared.lock() {
-        handler(rest, &mut s);
-    }
+    let Ok(mut s) = shared.lock() else {
+        return false;
+    };
+    let detached = s.usb_detached;
+    handler(rest, &mut s);
+    s.usb_detached != detached
 }
 
 /// `usb_state <0|1>`.
 fn on_usb_state(rest: &str, s: &mut Shared) {
     s.usb_state = Some(rest.trim() == "1");
+}
+
+/// `usb_detached <n>`, the answer to request `n`.
+fn on_usb_detached(rest: &str, s: &mut Shared) {
+    match rest.trim().parse::<u64>() {
+        Ok(n) => s.usb_detached = s.usb_detached.max(n),
+        Err(_) => eprintln!("cfg: ignoring the usb_detached line without a request number."),
+    }
+}
+
+/// `pong`, or `pong usb_detached` from a cfgd that answers `usb detach`.
+fn on_pong(rest: &str, s: &mut Shared) {
+    s.answers_usb_detach = rest.split_whitespace().any(|w| w == "usb_detached");
 }
 
 /// `latency <g>,<h>,<t>`; a malformed triple is ignored.
@@ -302,5 +321,20 @@ mod tests {
         assert_eq!(log.len(), MOD_LOG_LINES);
         assert_eq!(log[0], "é".repeat(MOD_LOG_LINE_MAX / 2));
         assert!(s.mod_logs_partial.is_empty());
+    }
+
+    #[test]
+    fn usb_detached_keeps_the_highest_request_and_pong_names_the_capability() {
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        handle_line("pong", &shared);
+        assert!(!shared.lock().unwrap().answers_usb_detach);
+        handle_line("pong usb_detached", &shared);
+        assert!(handle_line("usb_detached 2", &shared));
+        assert!(!handle_line("usb_detached 1", &shared));
+        assert!(!handle_line("usb_detached", &shared));
+        let s = shared.lock().unwrap();
+        assert!(s.answers_usb_detach);
+        assert_eq!(s.usb_detached, 2);
+        assert_eq!(s.usb_state, None);
     }
 }

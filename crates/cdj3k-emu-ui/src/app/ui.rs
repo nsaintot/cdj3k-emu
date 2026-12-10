@@ -61,9 +61,10 @@ pub(super) use draw_primitives::{
     collect_arc_quad_button, collect_back_double_circle_border, collect_bordered_rect_section,
     collect_button, collect_circle_button, collect_computer_glyph, collect_usb_trident,
     draw_bordered_rect_section, draw_rotary_control, draw_rotary_control_collect, draw_usb_tray,
-    paint_double_circle_ring, paint_double_circle_ring_collect, rotary_arc_fraction,
-    scroll_detents, ArcDecorSpec, ArcNotchSpec, ButtonType, DoubleBorderSpec, RotaryControlSpec,
-    RotaryGearSpec, RotaryIndicatorSpec, RotaryTickSpec, StrokeSpec, UsbTraySpec,
+    paint_double_circle_ring, paint_double_circle_ring_collect, paint_ring_glow,
+    rotary_arc_fraction, scroll_detents, ArcDecorSpec, ArcNotchSpec, ButtonType, DoubleBorderSpec,
+    RotaryControlSpec, RotaryGearSpec, RotaryIndicatorSpec, RotaryTickSpec, StrokeSpec,
+    UsbTraySpec, RING_GLOW_SPREAD_REF,
 };
 
 pub(super) struct UiScale {

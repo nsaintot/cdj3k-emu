@@ -39,6 +39,7 @@ fn each_decks_white_is_neutral() {
     for (profile, raw) in [
         (&k.pad, [0x44, 0x78, 0x7f]),
         (&k.pad, [0x88, 0xf0, 0xff]),
+        (&x.pad, [0xbf, 0xbf, 0xff]),
         (&x.slot, [0xcd, 0xa5, 0x8c]),
         (&x.ring, [0x4a, 0x57, 0x39]),
         (&x.play_rim, [0xb9, 0x7f, 0x49]),
@@ -49,6 +50,29 @@ fn each_decks_white_is_neutral() {
     assert_eq!(led_drive_factor(0x44, 0x78, 0x7f), Some(1.0));
     let dim = led_drive_factor(0x0a, 0x0f, 0x0f).unwrap();
     assert!((0.5..0.8).contains(&dim), "dim white drive {dim}");
+}
+
+/// The CDJ-3000X pads drive full colour at `ff` and show a colour as the
+/// CDJ-3000's pads show it at `7f`: blue as an azure, and saturated colours
+/// on the bare dies.
+#[test]
+fn the_cdj3000x_pads_show_the_cdj3000s_colours() {
+    let k = &cdj3k::SPEC.leds.pad;
+    let pad = &cdj3kx::SPEC.leds.pad;
+    for full in [
+        [0xfe, 0, 0x94],
+        [0xfe, 0xa6, 0],
+        [0, 0xfe, 0xa6],
+        [0, 0, 0xfe],
+        [0x4c, 0, 0xde],
+    ] {
+        let half = full.map(|v| v / 2);
+        assert_eq!(
+            encoded(pad, full[0], full[1], full[2]),
+            encoded(k, half[0], half[1], half[2]),
+            "{full:x?}"
+        );
+    }
 }
 
 /// The CDJ-3000X's aqua renders cyan, not green, on its slot and ring.

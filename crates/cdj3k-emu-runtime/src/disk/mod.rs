@@ -31,6 +31,9 @@ use std::time::Duration;
 use crate::qmp::{QmpClient, QmpError};
 
 const USB_DRIVE_ID: &str = "usb0";
+/// How long the host waits for cfgd's `usb_detached`. cfgd waits up to 5 s
+/// for the app to close its files, then syncs and unmounts.
+const DETACH_ANSWER_WAIT: Duration = Duration::from_secs(10);
 
 /// The text of the prompt that offers to ask the host again for a raw disk it
 /// refused. It says what the retry involves on this host.
@@ -293,10 +296,10 @@ impl UsbManager {
     /// eject the previous medium.
     ///
     /// The guest-side hook (cfgd's `usb detach`) writes `umount /dev/sdb` to
-    /// `/proc/udev_usb1` so that EP122 closes its filesystem handles, then
-    /// lazily unmounts `/media/usb/sd*`. The host waits briefly for that to
-    /// finish before it removes the medium: swapping while EP122 still holds a
-    /// file open would cause I/O errors on the host disk.
+    /// `/proc/udev_usb1` so that the app closes its files, syncs, unmounts
+    /// `/media/usb/sd*` and answers `usb_detached`. The host waits for that
+    /// answer before it swaps the medium: data the guest writes after the swap
+    /// lands on the next medium or is lost, and either corrupts the file system.
     pub fn detach(
         &mut self,
         qmp: &mut QmpClient,
@@ -305,10 +308,16 @@ impl UsbManager {
         if self.current.is_none() {
             return Ok(());
         }
-        let _ = self.cfg.usb_detach();
-        // cfgd's detach handler sleeps 150 ms and then runs `umount -l`.
-        // 400 ms covers that, with a margin for EP122 to close its files.
-        std::thread::sleep(Duration::from_millis(400));
+        if self.cfg.answers_usb_detach() {
+            if !self.cfg.usb_detach(DETACH_ANSWER_WAIT) {
+                eprintln!("cdj3k-emu: the guest did not confirm the USB unmount; ejecting anyway.");
+            }
+        } else {
+            // A cfgd from an older build does not answer; it unmounts lazily
+            // 150 ms after the command.
+            self.cfg.usb_detach_unanswered();
+            std::thread::sleep(Duration::from_millis(400));
+        }
         self.host_side_eject(qmp, provider)
     }
 

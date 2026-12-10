@@ -10,8 +10,9 @@
  *
  *   Host to guest:
  *     usb attach              Run /usr/sbin/usb-external-attach.sh.
- *     usb detach              Notify EP122 through /proc/udev_usb1, then
- *                             lazily unmount /media/usb/sd*.
+ *     usb detach [<n>]        Notify the app through /proc/udev_usb1, wait
+ *                             for it to close its files, sync and unmount
+ *                             /media/usb/sd*, then answer usb_detached [<n>].
  *     set <name> <value>      Write <value> to an allowed sysfs parameter.
  *     get <name>              Answer with a `param` line.
  *     pc_link on|off          Start or stop cdj3k-pc-link-bridge.service, so
@@ -21,9 +22,14 @@
  *                             unplugging the USB-B cable.
  *     mods status             Send the mods report.
  *     mods log <name>         Send a mod's journal for this boot.
- *     ping                    Answer with `pong`.
+ *     ping                    Answer with `pong usb_detached`.
  *
  *   Guest to host:
+ *     usb_detached [<n>]      The answer to usb detach, once the drive is
+ *                             unmounted, with the request's number if it had
+ *                             one.
+ *     pong usb_detached       The answer to ping; the word says that this
+ *                             cfgd answers usb detach.
  *     usb_state <0|1>         Sent when a USB hook script signals cfgd with
  *                             SIGUSR1 or SIGUSR2 (see below).
  *     param <name> <value>    The answer to get or set. The value is `?` for
@@ -68,6 +74,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <dirent.h>
+#include <limits.h>
+#include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -185,13 +194,92 @@ static int write_sysfs(const char *name, const char *value)
     return (w == (ssize_t)len) ? 0 : -1;
 }
 
-/* Tell EP122 through /proc/udev_usb1 that the USB drive is gone, so it
- * closes its fds, then lazily unmount every /media/usb/sd* mount point. This
- * matches what the hardware eject path produces. EP122 parses the
- * `umount /dev/sdb` line. The unbind script uses the same channel with a
- * mount path, but EP122 also accepts the device path, which is what the
- * host knows. */
-static void detach_usb(void)
+#define USB_MNT_ROOT "/media/usb/"
+#define USB_MNT_PREFIX USB_MNT_ROOT "sd"
+#define USB_MOUNTS_MAX 32
+#define MNT_PATH_MAX 256
+#define DETACH_WAIT_MS 5000
+
+/* True when a process holds a file under /media/usb/sd*. */
+static int usb_files_open(void)
+{
+    DIR *proc = opendir("/proc");
+    if (!proc) {
+        return 0;
+    }
+    int found = 0;
+    struct dirent *p;
+    while (!found && (p = readdir(proc))) {
+        if (!isdigit((unsigned char)p->d_name[0])) {
+            continue;
+        }
+        char fd_dir[sizeof("/proc//fd") + NAME_MAX];
+        snprintf(fd_dir, sizeof(fd_dir), "/proc/%s/fd", p->d_name);
+        DIR *fds = opendir(fd_dir);
+        if (!fds) {
+            continue;
+        }
+        struct dirent *f;
+        while ((f = readdir(fds))) {
+            char link[PATH_MAX], target[PATH_MAX];
+            snprintf(link, sizeof(link), "%s/%s", fd_dir, f->d_name);
+            ssize_t n = readlink(link, target, sizeof(target) - 1);
+            if (n <= 0) {
+                continue;
+            }
+            target[n] = '\0';
+            if (strncmp(target, USB_MNT_PREFIX, strlen(USB_MNT_PREFIX)) == 0) {
+                found = 1;
+                break;
+            }
+        }
+        closedir(fds);
+    }
+    closedir(proc);
+    return found;
+}
+
+/* Read the mount points under /media/usb/sd* in mount order. Returns the
+ * count; *nested is set when one of them lies inside another. */
+static int usb_mounts(char mnts[][MNT_PATH_MAX], int max, int *nested)
+{
+    *nested = 0;
+    FILE *fp = fopen("/proc/mounts", "r");
+    if (!fp) {
+        return 0;
+    }
+    char line[512];
+    int n = 0;
+    while (n < max && fgets(line, sizeof(line), fp)) {
+        char dev[128];
+        /* The widths are sizeof(dev) - 1 and MNT_PATH_MAX - 1. */
+        if (sscanf(line, "%127s %255s", dev, mnts[n]) != 2) {
+            continue;
+        }
+        if (strncmp(mnts[n], USB_MNT_PREFIX, strlen(USB_MNT_PREFIX)) != 0) {
+            continue;
+        }
+        if (strchr(mnts[n] + strlen(USB_MNT_ROOT), '/')) {
+            *nested = 1;
+        }
+        n++;
+    }
+    fclose(fp);
+    return n;
+}
+
+/* Eject the USB drive before the host swaps the medium:
+ *   1. Tell the app through /proc/udev_usb1, which it polls about once a
+ *      second. "umount /dev/sdb" is the line the hardware eject path writes.
+ *   2. Wait up to DETACH_WAIT_MS for the app to close its files and remove
+ *      the mounts it placed inside the drive.
+ *   3. Sync, then unmount, innermost first. A lazy unmount is the fallback
+ *      for a mount that stays busy.
+ *   4. Send usb_detached with the request's number, if any; the host waits
+ *      for it before it swaps the medium.
+ * Data still unwritten at the swap is written to the next medium in the slot
+ * or lost, which corrupts the file system. */
+static void detach_usb(const char *seq)
 {
     int fd = open("/proc/udev_usb1", O_WRONLY | O_CLOEXEC);
     if (fd >= 0) {
@@ -201,32 +289,41 @@ static void detach_usb(void)
         close(fd);
     }
 
-    /* Let EP122 close its files before the unmount. */
-    struct timespec ts = { .tv_sec = 0, .tv_nsec = 150L * 1000 * 1000 };
-    nanosleep(&ts, NULL);
-
-    FILE *fp = fopen("/proc/mounts", "r");
-    if (!fp) return;
-    char line[512];
-    while (fgets(line, sizeof(line), fp)) {
-        char dev[128], mnt[256];
-        if (sscanf(line, "%127s %255s", dev, mnt) != 2) continue;
-        if (strncmp(mnt, "/media/usb/sd", 13) != 0) continue;
-        pid_t pid = fork();
-        if (pid == 0) {
-            execl("/bin/umount", "umount", "-l", mnt, (char *)NULL);
-            _exit(127);
+    static char mnts[USB_MOUNTS_MAX][MNT_PATH_MAX];
+    int nested;
+    long deadline = now_ms() + DETACH_WAIT_MS;
+    for (;;) {
+        usb_mounts(mnts, USB_MOUNTS_MAX, &nested);
+        if ((!usb_files_open() && !nested) || now_ms() >= deadline) {
+            break;
         }
-        if (pid > 0) {
-            int status;
-            waitpid(pid, &status, 0);
-        }
+        struct timespec ts = {.tv_sec = 0, .tv_nsec = 100L * 1000 * 1000};
+        nanosleep(&ts, NULL);
     }
-    fclose(fp);
+
+    sync();
+    int n = usb_mounts(mnts, USB_MOUNTS_MAX, &nested);
+    for (int i = n - 1; i >= 0; i--) {
+        if (umount2(mnts[i], 0) == 0) {
+            continue;
+        }
+        fprintf(stderr, "cfgd: %s is busy (%s); detaching it lazily\n", mnts[i], strerror(errno));
+        sync();
+        umount2(mnts[i], MNT_DETACH);
+    }
+    sync();
+    if (*seq) {
+        emit("usb_detached %s", seq);
+    } else {
+        emit("usb_detached");
+    }
 }
 
 static void handle_usb(const char *arg)
 {
+    static const char detach[] = "detach";
+    const size_t detach_len = sizeof(detach) - 1;
+
     if (strcmp(arg, "attach") == 0) {
         pid_t pid = fork();
         if (pid == 0) {
@@ -237,13 +334,18 @@ static void handle_usb(const char *arg)
             int status;
             waitpid(pid, &status, 0);
         }
-    } else if (strcmp(arg, "detach") == 0) {
+    } else if (strncmp(arg, detach, detach_len) == 0 &&
+               (arg[detach_len] == '\0' || arg[detach_len] == ' ')) {
         /* No `usb_state 0` is sent here: this path answers an eject that the
          * host started, so the host already knows. Only an eject started in
          * the guest, where the EP122 eject button runs unbind-usb-device.sh,
          * needs to inform the host, and that script signals cfgd with
          * SIGUSR1. */
-        detach_usb();
+        const char *seq = arg + detach_len;
+        while (*seq == ' ') {
+            seq++;
+        }
+        detach_usb(seq);
     }
 }
 
@@ -457,7 +559,7 @@ static void dispatch_line(char *line)
     } else if (strncmp(line, "mods ", 5) == 0) {
         handle_mods(line + 5);
     } else if (strcmp(line, "ping") == 0) {
-        emit("pong");
+        emit("pong usb_detached");
     } else {
         fprintf(stderr, "cfgd: ignoring the unknown command '%s'\n", line);
     }

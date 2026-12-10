@@ -242,18 +242,19 @@ QEMU adds a second chardev and virtserialport pair on the same
 | Direction     | Line                          | Meaning                                                 |
 |---------------|-------------------------------|---------------------------------------------------------|
 | host → guest  | `usb attach`                  | run `/usr/sbin/usb-external-attach.sh` on the guest     |
-| host → guest  | `usb detach`                  | write `umount /dev/sdb` to `/proc/udev_usb1`, lazy-unmount `/media/usb/sd*`, emit `usb_state 0` |
+| host → guest  | `usb detach [<n>]`            | write `umount /dev/sdb` to `/proc/udev_usb1`, wait up to 5 s for the app to close its files, sync, unmount `/media/usb/sd*` (lazily if busy), answer `usb_detached [<n>]`. `<n>` is the request number, one higher for each request |
 | host → guest  | `set <name> <value>`          | write a whitelisted virtio_snd sysfs param              |
 | host → guest  | `get <name>`                  | request the current value of a whitelisted param        |
 | host → guest  | `pc_link on\|off`             | start or stop `cdj3k-pc-link-bridge.service`            |
 | host → guest  | `mods status`, `mods log <name>` | request the mods report or a mod's journal for this boot |
 | host → guest  | `ping`                        | ask cfgd to answer `pong`                               |
 | guest → host  | `usb_state <0\|1>`            | emitted when the in-guest USB hooks mount or unmount    |
+| guest → host  | `usb_detached [<n>]`          | answer to `usb detach`, once the drive is unmounted, with the request's number if it had one; the host ignores an answer to an earlier request |
 | guest → host  | `param <name> <value>`        | response to `get`, or unsolicited push on change        |
 | guest → host  | `latency <g>,<h>,<t>`         | guest, host and total audio latency, pushed every 3 s   |
 | guest → host  | `pc_link on\|off\|on_failed\|off_failed` | the result of a `pc_link` command          |
 | guest → host  | `mods …`, `mod …`, `log_begin` / `log` / `log_end` | the mods report and mod journals |
-| guest → host  | `pong`                        | answer to `ping`                                        |
+| guest → host  | `pong usb_detached`           | answer to `ping`; a cfgd from an older build answers `pong` and does not send `usb_detached`, and the host sends it `usb detach` without a number |
 
 `name` and `value` must not contain spaces or newlines; the host-side setter
 rejects them.
