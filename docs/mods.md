@@ -93,14 +93,14 @@ with `systemctl --no-block start`.
 `loader.sh` gets these environment variables:
 
 
-| Variable      | Value                                                                              |
-| ------------- | ---------------------------------------------------------------------------------- |
-| `MOD_DIR`     | The mod's folder in the guest, `/opt/cdj3k-mods/NN-<name>`                         |
-| `MOD_PRELOAD` | The file `mod-preload` writes to                                                   |
-| `MOD_BIN`     | The folder holding the helpers below, first on `PATH`                              |
-| `DECK_MODEL`  | `cdj3k`, `cdj3kx` or `cdj1500x`                                                    |
-| `APP_UNIT`    | The player app's systemd unit: `EP122.service`, `EP145.service` or `EP166.service` |
-| `FW_VERSION`  | The slot's firmware release, e.g. `3.22`; empty when unknown                       |
+| Variable      | Value                                                                                               |
+| ------------- | --------------------------------------------------------------------------------------------------- |
+| `MOD_DIR`     | The mod's folder in the guest, `/opt/cdj3k-mods/NN-<name>`                                          |
+| `MOD_PRELOAD` | The file `mod-preload` writes to                                                                    |
+| `MOD_BIN`     | The folder holding the helpers below, first on `PATH`                                               |
+| `DECK_MODEL`  | `cdj3k`, `cdj3kx`, `cdj1500x` or `xdjaz`                                                            |
+| `APP_UNIT`    | The player app's systemd unit: `EP122.service`, `EP145.service`, `EP166.service` or `EP147.service` |
+| `FW_VERSION`  | The slot's firmware release, such as `3.22`; empty when unknown                                     |
 
 It can call these helpers:
 

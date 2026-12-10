@@ -168,8 +168,9 @@ times when it sees a write in progress or a `seq_before`/`seq_after` mismatch.
 ### Transport
 
 The stream uses the bidirectional virtio-serial port `cdj3k.ctrl`, which the
-host sees as a Unix socket. It carries the subucom SPI protocol as 64-byte
-frames in each direction.
+host sees as a Unix socket. It carries the subucom SPI protocol as frames of
+the model's length in each direction (`Model::miso_len`, `Model::mosi_len`):
+64 bytes, or 608 bytes on the XDJ-AZ, whose frame holds its four bus frames.
 
 QEMU arguments:
 
@@ -197,11 +198,12 @@ QEMU arguments:
   port. The host reader (`ctrl_stream.rs`) decodes the frames through
   `MosiFrame` and drives the on-screen LEDs.
 - **MISO, host to guest (buttons, jog, touch).** The UI describes the panel
-  in a `PanelState` and the player's `MisoCodec` encodes it into a 64-byte
-  frame, CRC-stamped where that deck's sub-CPU checks it (CRC-16/X-25 over
-  `[0..62]`, little-endian at `[62..64]` on the RK3399 decks; over `[0..24]`,
-  big-endian at `[24..26]` on the CDJ-1500X), and pushes it back through the
-  same socket. `forwarder.c` writes each frame into `/dev/subucom_ctrl`, and
+  in a `PanelState` and the player's `MisoCodec` encodes it into a frame,
+  CRC-stamped where that deck's sub-CPU checks it (CRC-16/X-25 over
+  `[0..62]`, little-endian at `[62..64]` on the CDJ-3000 and CDJ-3000X; over
+  `[0..24]`, big-endian at `[24..26]` on the CDJ-1500X; once per bus on the
+  XDJ-AZ, see [subucom](subucom.md#xdj-az-buses)), and pushes it back through
+  the same socket. `forwarder.c` writes each frame into `/dev/subucom_ctrl`, and
   the firmware reads it as if it came from the real subucom MCU.
 
 ### Cadence

@@ -96,14 +96,15 @@ wizard rejects it before provisioning the eMMC image. Use a 3.00+ update file.
 ## Emulated models
 
 `--model <slug>` (or `CDJ3K_MODEL`) skips the picker; slugs are `cdj3k`,
-`cdj3kx`, `cdj1500x`. A slot holds one installation, and its model is
-persisted in the slot's settings (see [Storage](docs/storage.md)).
+`cdj3kx`, `cdj1500x`, `xdjaz`. A slot holds one installation, and its model
+is persisted in the slot's settings (see [Storage](docs/storage.md)).
 
 | Model         | Board / kernel             | Panel             | Status                    |
 | ------------- | -------------------------- | ----------------- | ------------------------- |
 | **CDJ-3000**  | RK3399, vanilla 6.6 kernel | 9-inch display    | Boots, Plays, Pro DJ Link |
 | **CDJ-3000X** | RK3399, vanilla 6.6 kernel | 10.1-inch display | Boots, Plays, Pro DJ Link |
 | **CDJ-1500X** | RK3566, vanilla 6.6 kernel | 10.1-inch display | Boots, Plays, Pro DJ Link |
+| **XDJ-AZ**    | RK3399, vanilla 6.6 kernel | 10.1-inch display | In development            |
 
 See [Models and slates](docs/models.md).
 
