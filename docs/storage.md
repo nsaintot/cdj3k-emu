@@ -270,10 +270,25 @@ so the virtio-blk device shows up to the guest even when empty.
    filesystem and writes to `/proc/udev_usb1`, which EP122 watches for USB
    state.
 
-To detach, the host sends `usb detach` to `cfgd`, which writes `umount /dev/sdb` to
-`/proc/udev_usb1` and unmounts lazily. After a 400 ms wait the placeholder is
-swapped back in. If the previous medium was a physical disk, the host remounts
-it.
+To detach, the host sends `usb detach <n>` to `cfgd`, where `<n>` is a
+request number that grows by one with each request. `cfgd`:
+
+1. writes `umount /dev/sdb` to `/proc/udev_usb1`;
+2. waits up to 5 s for the app to close its files and remove the mounts it
+   placed inside the drive;
+3. syncs and unmounts `/media/usb/sd*`, innermost first, lazily only if a
+   mount stays busy;
+4. answers `usb_detached <n>` with the same number.
+
+The host waits up to 10 s for `usb_detached <n>`, then swaps the placeholder
+back in. An answer to an earlier request does not count. A guest installed by
+an older build does not answer `ping` with `pong usb_detached`: the host sends
+`usb detach` without a number and waits 400 ms. Writes still pending at the
+swap land on the next medium or are lost, which corrupts its file system. If
+the previous medium was a physical disk, the host remounts it.
+
+`usb-external-attach.sh` always rescans the partition table first: the kernel
+keeps the previous medium's partitions until a rescan.
 
 ### Virtual mode
 

@@ -28,15 +28,18 @@ DEV=/dev/sdb
 # placeholder. The attach can arrive before the guest sees the new
 # medium's size, and a partition table read at the old size drops sdb1. Wait
 # up to 3 s for the size, then rescan the partition table until sdb1 appears,
-# for up to 3 s more.
+# for up to 3 s more. The first rescan always runs: the kernel keeps the
+# previous medium's partitions until a rescan, and blkid finds nothing at
+# their offsets on a smaller medium.
 i=0
 while [ $i -lt 30 ] && [ "$(cat /sys/block/sdb/size 2>/dev/null || echo 0)" -le 1 ]; do
     sleep 0.1; i=$((i+1))
 done
+/sbin/blockdev --rereadpt "$DEV" 2>/dev/null || true
 i=0
 while [ $i -lt 30 ] && [ ! -b "${DEV}1" ]; do
-    /sbin/blockdev --rereadpt "$DEV" 2>/dev/null || true
     sleep 0.1; i=$((i+1))
+    /sbin/blockdev --rereadpt "$DEV" 2>/dev/null || true
 done
 
 if [ -b "${DEV}1" ]; then
