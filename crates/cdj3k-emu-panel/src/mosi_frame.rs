@@ -148,8 +148,8 @@ pub const TEAL_GREEN_DIES: [[f32; 3]; 3] = [
 /// A drive whose weakest channel is at least [`WHITE_BALANCE_FULL`] of its
 /// strongest gets the full white balance of a `balance_whites_only` profile; a
 /// drive at [`WHITE_BALANCE_FROM`] or below gets none. A part whose own white
-/// is less even than that gets the full balance from its white's ratio, and
-/// the band below scales with it.
+/// is less even than that, such as the XDJ-AZ pads' `b3 eb 5a`, gets the full
+/// balance from its white's ratio, and the band below scales with it.
 const WHITE_BALANCE_FROM: f32 = 0.15;
 const WHITE_BALANCE_FULL: f32 = 0.45;
 
@@ -572,10 +572,21 @@ mod tests {
                 | Lamp::OnAir
                 | Lamp::Rotary
                 | Lamp::Standby
-                | Lamp::Eject => {}
+                | Lamp::Eject
+                | Lamp::PadHotCue
+                | Lamp::PadBeatLoop
+                | Lamp::PadSlipLoop
+                | Lamp::PadBeatJump
+                | Lamp::VinylSpeedAdjust
+                | Lamp::DeckSelectLeft
+                | Lamp::DeckSelectRight
+                | Lamp::Load1
+                | Lamp::Load2
+                | Lamp::Load3
+                | Lamp::Load4 => {}
             }
         }
-        assert_eq!(Lamp::ALL.len(), 44);
+        assert_eq!(Lamp::ALL.len(), 55);
     }
 
     /// A dim pad shows a muted tint of a fully lit pad's colour, and an off

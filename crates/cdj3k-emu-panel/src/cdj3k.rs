@@ -250,6 +250,17 @@ const WIRING: [(Lamp, Wire); Lamp::ALL.len()] = [
     (Lamp::Rotary, Wire::Rgb(|l| l.rotary)),
     (Lamp::Standby, Wire::Absent),
     (Lamp::Eject, Wire::Absent),
+    (Lamp::PadHotCue, Wire::Absent),
+    (Lamp::PadBeatLoop, Wire::Absent),
+    (Lamp::PadSlipLoop, Wire::Absent),
+    (Lamp::PadBeatJump, Wire::Absent),
+    (Lamp::VinylSpeedAdjust, Wire::Absent),
+    (Lamp::DeckSelectLeft, Wire::Absent),
+    (Lamp::DeckSelectRight, Wire::Absent),
+    (Lamp::Load1, Wire::Absent),
+    (Lamp::Load2, Wire::Absent),
+    (Lamp::Load3, Wire::Absent),
+    (Lamp::Load4, Wire::Absent),
 ];
 
 /// The CDJ-3000 family's codec: each lamp at its CDJ-3000 bit moved by

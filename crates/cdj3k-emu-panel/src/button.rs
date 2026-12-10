@@ -147,6 +147,27 @@ buttons! {
     own {
         /// SHIFT, on a player with its own button table.
         Shift = "SHIFT",
+        /// SLIP REVERSE as a button.
+        SlipReverse = "SLIP_REVERSE",
+        /// VINYL SPEED ADJUST as a button.
+        VinylSpeedAdjust = "VINYL_SPEED_ADJUST",
+        /// The pad mode buttons above the pads.
+        PadHotCue = "PAD_HOT_CUE",
+        PadBeatLoop = "PAD_BEAT_LOOP",
+        PadSlipLoop = "PAD_SLIP_LOOP",
+        PadBeatJump = "PAD_BEAT_JUMP",
+        /// The left and right button of a deck's DECK SELECT pair. On an XDJ-AZ
+        /// these are decks 3 and 1 on the left deck, and decks 2 and 4 on the
+        /// right deck.
+        DeckSelectLeft = "DECK_SELECT_LEFT",
+        DeckSelectRight = "DECK_SELECT_RIGHT",
+        /// LOAD to deck 1-4, on a unit with a mixer.
+        Load1 = "LOAD_1",
+        Load2 = "LOAD_2",
+        Load3 = "LOAD_3",
+        Load4 = "LOAD_4",
+        /// The mixer settings button.
+        MixerSettings = "MIXER_SETTINGS",
     }
 }
 

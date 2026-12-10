@@ -63,6 +63,22 @@ pub enum Lamp {
     Standby,
     /// The media EJECT key's lamp, on a player that has one.
     Eject,
+    /// The pad mode buttons above the pads, on a player that has them: HOT
+    /// CUE, BEAT LOOP, SLIP LOOP and BEAT JUMP.
+    PadHotCue,
+    PadBeatLoop,
+    PadSlipLoop,
+    PadBeatJump,
+    /// The VINYL SPEED ADJUST key's lamp, on a player that has one.
+    VinylSpeedAdjust,
+    /// The DECK SELECT pair's left and right keys, on a player that has them.
+    DeckSelectLeft,
+    DeckSelectRight,
+    /// The LOAD keys for decks 1 to 4, on a unit that has them.
+    Load1,
+    Load2,
+    Load3,
+    Load4,
 }
 
 impl Lamp {
@@ -124,6 +140,17 @@ impl Lamp {
         Lamp::Rotary,
         Lamp::Standby,
         Lamp::Eject,
+        Lamp::PadHotCue,
+        Lamp::PadBeatLoop,
+        Lamp::PadSlipLoop,
+        Lamp::PadBeatJump,
+        Lamp::VinylSpeedAdjust,
+        Lamp::DeckSelectLeft,
+        Lamp::DeckSelectRight,
+        Lamp::Load1,
+        Lamp::Load2,
+        Lamp::Load3,
+        Lamp::Load4,
     ];
 
     /// The name the control API uses, in the style of [`Btn::name`](crate::Btn::name).
@@ -186,6 +213,17 @@ const NAMES: [&str; Lamp::ALL.len()] = [
     "ROTARY",
     "STANDBY",
     "EJECT",
+    "PAD_HOT_CUE",
+    "PAD_BEAT_LOOP",
+    "PAD_SLIP_LOOP",
+    "PAD_BEAT_JUMP",
+    "VINYL_SPEED_ADJUST",
+    "DECK_SELECT_LEFT",
+    "DECK_SELECT_RIGHT",
+    "LOAD_1",
+    "LOAD_2",
+    "LOAD_3",
+    "LOAD_4",
 ];
 
 #[cfg(test)]

@@ -806,5 +806,12 @@ mod tests {
         );
         assert!(missing_control(Model::Cdj1500x, &vinyl).is_err());
         assert!(missing_control(Model::Cdj1500x, &jog_adjust).is_err());
+        assert!(missing_control(Model::XdjAz, &encoder).is_err());
+        assert_eq!(
+            missing_control(Model::XdjAz, &lever),
+            Err("the XDJ-AZ has no direction lever".into())
+        );
+        assert!(missing_control(Model::XdjAz, &vinyl).is_err());
+        assert!(missing_control(Model::XdjAz, &jog_adjust).is_ok());
     }
 }

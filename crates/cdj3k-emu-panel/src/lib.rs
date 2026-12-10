@@ -2,9 +2,10 @@
 //!
 //! A model is a [`ModelSpec`] constant that holds its scalars, its MISO
 //! encoder and its MOSI decoder: [`cdj3k::SPEC`] is the CDJ-3000,
-//! [`cdj3kx::SPEC`] the CDJ-3000X and [`cdj1500x::SPEC`] the CDJ-1500X. The UI describes the
-//! panel in a [`PanelState`] and the player's [`MisoCodec`] writes its frame,
-//! quirks included; the UI names a [`Lamp`] and the player's [`MosiCodec`]
+//! [`cdj3kx::SPEC`] the CDJ-3000X, [`cdj1500x::SPEC`] the CDJ-1500X and
+//! [`xdjaz::SPEC`] the XDJ-AZ. The UI describes the panel in a
+//! [`PanelState`] and the player's [`MisoCodec`] writes its frame, quirks
+//! included; the UI names a [`Lamp`] and the player's [`MosiCodec`]
 //! reads it back out of a [`MosiFrame`]. Adding a player is a new spec file
 //! and a new [`Model`] variant, and every consumer follows without a new
 //! match arm.
@@ -25,6 +26,7 @@ pub mod miso_frame;
 pub mod model;
 pub mod mosi_frame;
 pub mod spec;
+pub mod xdjaz;
 
 pub use button::Btn;
 pub use crc::crc16_x25;

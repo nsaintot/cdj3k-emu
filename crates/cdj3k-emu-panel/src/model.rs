@@ -11,7 +11,7 @@ use crate::frame::FrameBit;
 use crate::miso_frame::{self, PanelState};
 use crate::mosi_frame::MosiFrame;
 use crate::spec::ModelSpec;
-use crate::{cdj1500x, cdj3k, cdj3kx};
+use crate::{cdj1500x, cdj3k, cdj3kx, xdjaz};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Model {
@@ -22,10 +22,12 @@ pub enum Model {
     Cdj3kx,
     /// CDJ-1500X.
     Cdj1500x,
+    /// XDJ-AZ.
+    XdjAz,
 }
 
 impl Model {
-    pub const ALL: [Model; 3] = [Model::Cdj3k, Model::Cdj3kx, Model::Cdj1500x];
+    pub const ALL: [Model; 4] = [Model::Cdj3k, Model::Cdj3kx, Model::Cdj1500x, Model::XdjAz];
 
     /// The spec of this model.
     pub const fn spec(self) -> &'static ModelSpec {
@@ -33,6 +35,7 @@ impl Model {
             Model::Cdj3k => &cdj3k::SPEC,
             Model::Cdj3kx => &cdj3kx::SPEC,
             Model::Cdj1500x => &cdj1500x::SPEC,
+            Model::XdjAz => &xdjaz::SPEC,
         }
     }
 
@@ -173,6 +176,9 @@ mod tests {
         for s in ["cdj1500x", "1500x", "cdj1500x", "CDJ-1500X", "1k5x"] {
             assert_eq!(Model::parse(s), Some(Model::Cdj1500x), "{s}");
         }
+        for s in ["xdjaz", "az", "XDJ-AZ", "xdj-az", "AZ", "147"] {
+            assert_eq!(Model::parse(s), Some(Model::XdjAz), "{s}");
+        }
         assert_eq!(Model::parse("2000"), None);
         assert_eq!(Model::parse(""), None);
         // The Pioneer application number is not a spelling we take.
@@ -249,7 +255,8 @@ mod firmware_file_name_tests {
             ("CDJ1500Xv110.UPD", Some(Model::Cdj1500x)),
             ("EP166v110.UPD", Some(Model::Cdj1500x)),
             // Other Pioneer products, and a name we cannot place.
-            ("XDJAZv130.UPD", None),
+            ("XDJAZv130.UPD", Some(Model::XdjAz)),
+            ("EP147v200.UPD", Some(Model::XdjAz)),
             ("DJM-A9_119.upd", None),
             ("firmware.UPD", None),
             ("CDJ3000v140.UPD", None),

@@ -3,9 +3,10 @@
 //! Creates a 29.1 GB sparse qcow2 image with the GPT partition layout of the
 //! deck's eMMC, and the U-Boot environment its `fw_env.config` points at
 //! (offset 0x3f8000).  The guest kernel names the disk after the deck's own
-//! eMMC: `mmcblk1` on the CDJ-3000 and CDJ-3000X, `mmcblk0` on the CDJ-1500X.
+//! eMMC: `mmcblk1` on the CDJ-3000, CDJ-3000X and XDJ-AZ, `mmcblk0` on the
+//! CDJ-1500X.
 //!
-//! CDJ-3000 / CDJ-3000X (RK3399):
+//! CDJ-3000 / CDJ-3000X / XDJ-AZ (RK3399):
 //!   p1  4 MB    raw   Bootloader (LOADER) - zeroed; holds the U-Boot env
 //!   p2  4 MB    raw   TrustFirmware (BL3X) - zeroed
 //!   p3  4 MB    raw   Rockchip resource (RSCE) - zeroed
@@ -202,7 +203,7 @@ fn uboot_vars<'a>(model: Model, fw: &'a FirmwareInfo, serial: &'a str) -> Vec<(&
             ("stdout", "serial,vidconsole"),
             ("vendor", "rockchip"),
         ],
-        Model::Cdj3k | Model::Cdj3kx => vec![
+        Model::Cdj3k | Model::Cdj3kx | Model::XdjAz => vec![
             ("arch", "arm"),
             ("baudrate", "115200"),
             ("board", "evb_rk3399"),
@@ -261,7 +262,7 @@ fn layout(model: Model) -> Layout {
             rest: "reserve",
             stage: 2,
         },
-        Model::Cdj3k | Model::Cdj3kx => Layout {
+        Model::Cdj3k | Model::Cdj3kx | Model::XdjAz => Layout {
             sized: &[
                 (4 * MB, "bootloader"),
                 (4 * MB, "trustfirmware"),
@@ -408,7 +409,7 @@ mod tests {
         assert_eq!(l.sized[l.stage].1, "bootb");
         assert_eq!(l.sized[3].0, 64 * MB);
 
-        for model in [Model::Cdj3k, Model::Cdj3kx] {
+        for model in [Model::Cdj3k, Model::Cdj3kx, Model::XdjAz] {
             let l = layout(model);
             assert_eq!(l.sized.len(), 7);
             assert_eq!(l.sized[l.stage].1, "recovery");
@@ -440,6 +441,14 @@ mod tests {
         assert_eq!(get("release"), Some("1.10"));
         assert_eq!(get("rev_system"), Some("1.10"));
         assert_eq!(get("serial_number"), Some("SERIAL"));
+
+        let vars = uboot_vars(Model::XdjAz, &fw, "SERIAL");
+        let get = |k: &str| vars.iter().find(|(n, _)| *n == k).map(|(_, v)| *v);
+        assert_eq!(get("model"), Some("XDJAZ"));
+        assert_eq!(get("board"), Some("evb_rk3399"));
+        assert_eq!(get("part"), Some("0:6"));
+        assert_eq!(get("rev_system"), Some("1.10"));
+        assert_eq!(get("rev_kernel"), None);
     }
 
     /// `stage_cabinet` writes the ASCII header guest patch 14 parses, then the
