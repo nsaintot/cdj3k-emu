@@ -16,6 +16,7 @@ use crate::app::ui::draw_vinyl_speed::{
     VINYL_SPEED_KNOB_RADIUS_REF, VINYL_SPEED_STROKE_REF, VINYL_SPEED_TOOTH_TOP_FRAC,
     VINYL_SPEED_VALLEY_SEGMENTS,
 };
+use crate::app::ui::{paint_ring_glow, RING_GLOW_SPREAD_REF};
 
 // ── Navigation rotary (owned by this module) ─────────────────────────────────
 /// Vertical position of the nav rotary center within MODES_COL_REF, from 0 at
@@ -87,11 +88,8 @@ pub(super) const NAV_BTN_LABEL_NUDGE_SHORT: (f32, f32) = (40.0, 30.0);
 pub(super) const NAV_BTN_LINE_HEIGHT_REF: f32 = 28.0;
 
 // ── Encoder LED glow ring ─────────────────────────────────────────────────────
-/// Number of outward halo layers (fattening the ring stroke per layer).
-pub(super) const NAV_ENCODER_GLOW_LAYERS: usize = 8;
-/// Maximum total widening of the ring stroke for the outermost glow layer (ref units).
-pub(super) const NAV_ENCODER_GLOW_SPREAD_REF: f32 = 25.0;
-/// Width of the main fill stroke at full alpha (ref units).
+/// Width of the lit ring, in reference units. Its light spreads
+/// [`RING_GLOW_SPREAD_REF`] past each edge.
 pub(super) const NAV_ENCODER_MAIN_W_REF: f32 = 8.0;
 
 /// One arc button of the pod: its span in screen angles, where 0 points right,
@@ -343,26 +341,8 @@ fn paint_encoder_glow(
     if encoder_on {
         let glow_col = NAV_ENCODER_GLOW_COL;
         let main_w = layout.sc(NAV_ENCODER_MAIN_W_REF);
-        let max_expand = layout.sc(NAV_ENCODER_GLOW_SPREAD_REF);
-        // Paint the outward halo layers, outermost first; each layer has a
-        // wider stroke and a lower alpha, like the on-air bar's glow
-        // (`draw_on_air_bar` in draw_top.rs).
-        for layer in 0..NAV_ENCODER_GLOW_LAYERS {
-            let t = 1.0 - layer as f32 / (NAV_ENCODER_GLOW_LAYERS - 1).max(1) as f32;
-            let expand = t * max_expand;
-            let glow_alpha = t * 0.28;
-            if glow_alpha < 0.005 {
-                continue;
-            }
-            p.circle_stroke(
-                center,
-                bezel_inner_r,
-                Stroke::new(main_w + expand * 2.0, glow_col.gamma_multiply(glow_alpha)),
-            );
-        }
-        // Paint the main fill last, at full alpha, like the on-air bar's solid
-        // trapezoid.
-        p.circle_stroke(center, bezel_inner_r, Stroke::new(main_w, glow_col));
+        let spread = layout.sc(RING_GLOW_SPREAD_REF * NAV_SIZE_SCALE);
+        paint_ring_glow(p, center, bezel_inner_r, main_w, spread, glow_col);
     }
 }
 
