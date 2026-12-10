@@ -55,7 +55,7 @@ impl CdjApp {
             self.jog_drag_start(ui, &resp, center, r_touch, r_outer_1);
         }
         if resp.dragged() {
-            if self.jog_slingshot_anchor.is_some() {
+            if self.inputs.jog_slingshot_anchor.is_some() {
                 // In slingshot mode the drag motion is ignored; the release
                 // reads the pointer position from resp.interact_pointer_pos().
             } else if let Some(pos) = resp.interact_pointer_pos() {
@@ -66,7 +66,7 @@ impl CdjApp {
                     self.jog_drag_sample(v.y.atan2(v.x), dt);
                 }
             }
-        } else if let Some(anchor) = self.jog_slingshot_anchor.take() {
+        } else if let Some(anchor) = self.inputs.jog_slingshot_anchor.take() {
             self.jog_slingshot_release(ui, &resp, anchor, center, r_touch);
         } else if self.jog_is_dragging() {
             self.jog_drag_release();
@@ -94,7 +94,7 @@ impl CdjApp {
             let slingshot_armed =
                 ui.input(|i| i.modifiers.matches_logically(JOG_SLINGSHOT_MODIFIER));
             if slingshot_armed && dist_sq <= r_outer_1 * r_outer_1 {
-                self.jog_slingshot_anchor = Some(pos);
+                self.inputs.jog_slingshot_anchor = Some(pos);
                 self.set_jog_grip_drag(true);
             } else {
                 self.set_jog_grip_drag(dist_sq > r_touch * r_touch);
@@ -132,7 +132,7 @@ impl CdjApp {
     /// layer. Its color goes from green to red with the strength the release
     /// would apply, and saturates at JOG_SLINGSHOT_MAX_OMEGA.
     fn paint_slingshot_line(&self, ui: &egui::Ui, layout: &UiScale, center: Pos2) {
-        let Some(anchor) = self.jog_slingshot_anchor else {
+        let Some(anchor) = self.inputs.jog_slingshot_anchor else {
             return;
         };
         let Some(pos) = ui.ctx().input(|i| i.pointer.latest_pos()) else {

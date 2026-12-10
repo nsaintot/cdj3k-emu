@@ -2,6 +2,7 @@
 //! cue-control row. The horizontal band that holds the LCD and the hot cues comes
 //! from [`super::layout`].
 
+use crate::app::ui::key_dims;
 use crate::app::ui::{
     draw_cache::ShapeList, DoubleBorderSpec, StrokeSpec, COL_AMBER, COL_BLACK, COL_BLUE, COL_BTN,
     COL_BTN_TEXT, COL_BTN_WHITE, COL_SILVER,
@@ -25,7 +26,7 @@ const MID_CENTRAL_PANEL_REF: Rect = Rect::from_min_max(
 
 // --- Nav button row ---
 /// Width of a single nav button in reference units.
-const NAV_BTN_WIDTH_REF: f32 = 291.0;
+const NAV_BTN_WIDTH_REF: f32 = key_dims::NAV_KEY_W;
 /// Width-to-height aspect ratio (wider than tall).
 const NAV_BTN_ASPECT: f32 = 4.1;
 /// Horizontal gap between consecutive nav buttons (reference units).
@@ -49,7 +50,7 @@ pub(in crate::app) const LCD_V_TOP: f32 = 0.176;
 
 // --- Hot cue row ---
 /// Width of a single hot cue button in reference units.
-pub(in crate::app) const HOT_CUE_BTN_WIDTH_REF: f32 = 180.0;
+pub(in crate::app) const HOT_CUE_BTN_WIDTH_REF: f32 = key_dims::HOT_CUE_W;
 /// Width-to-height aspect ratio.
 pub(in crate::app) const HOT_CUE_BTN_ASPECT: f32 = 1.8;
 /// Horizontal gap between consecutive hot cue buttons (reference units).
@@ -57,10 +58,10 @@ pub(in crate::app) const HOT_CUE_BTN_GAP_REF: f32 = 107.0;
 /// Vertical center within [`MID_CENTRAL_PANEL_REF`], from 0 at the top to 1 at the bottom.
 pub(in crate::app) const HOT_CUE_BTN_V_CENTER: f32 = 0.267;
 /// Font size for hot cue labels.
-const HOT_CUE_BTN_FONT_SIZE: f32 = 34.0;
+const HOT_CUE_BTN_FONT_SIZE: f32 = key_dims::HOT_CUE_FONT;
 /// Colored outline stroke width (reference units).
-const HOT_CUE_BTN_INNER_STROKE: f32 = 1.0;
-const HOT_CUE_BTN_OUTER_STROKE: f32 = 4.0;
+const HOT_CUE_BTN_INNER_STROKE: f32 = key_dims::HOT_CUE_INNER;
+const HOT_CUE_BTN_OUTER_STROKE: f32 = key_dims::HOT_CUE_OUTER;
 
 // --- HOT CUE label row (above hot cue buttons) ---
 /// Vertical center of the label within [`MID_CENTRAL_PANEL_REF`].
@@ -80,17 +81,17 @@ const CUE_CONTROL_LINE_1_LENGTH: f32 = 62.0;
 const CUE_CONTROL_LINE_2_LENGTH: f32 = 69.0;
 const CUE_CONTROL_LINE_3_LENGTH: f32 = 33.0;
 const CUE_CONTROL_LINE_THICKNESS: f32 = 4.0;
-const CUE_CONTROL_CALL_BTNS_SIZE: f32 = 28.0;
+const CUE_CONTROL_CALL_BTNS_SIZE: f32 = key_dims::CALL_R;
 const CUE_CONTROL_CALL_BTNS_GAP: f32 = 0.034;
 const CUE_CONTROL_CALL_BTNS_FONT_SIZE: f32 = 34.0;
 const CUE_CONTROL_CALL_BTNS_INNER_STROKE: f32 = 8.0;
 const CUE_CONTROL_CALL_BTNS_OUTER_STROKE: f32 = 4.0;
 const CUE_CONTROL_CALL_LABEL_V: f32 = 0.6;
 
-const CUE_CONTROL_DEL_BTN_SIZE: f32 = 40.0;
+const CUE_CONTROL_DEL_BTN_SIZE: f32 = key_dims::DELETE_R;
 const CUE_CONTROL_DEL_BTNS_INNER_STROKE: f32 = 8.0;
 const CUE_CONTROL_DEL_BTNS_OUTER_STROKE: f32 = 4.0;
-const CUE_CONTROL_MEM_BTN_SIZE: f32 = 25.0;
+const CUE_CONTROL_MEM_BTN_SIZE: f32 = key_dims::MEMORY_R;
 const CUE_CONTROL_DELMEM_BTN_GAP: f32 = 0.034;
 const CUE_CONTROL_DELMEM_LABEL_V: f32 = 0.56;
 
@@ -223,7 +224,7 @@ pub(super) fn draw_top_section(
     // ── Static labels and chrome (rebuilt only on resize) ─────────────────
     let ctx = ui.ctx().clone();
     let ppp = ui.ctx().pixels_per_point();
-    app.frame_shape_count += app.caches.top_statics.paint(p, layout, ppp, |list| {
+    app.frame_shape_count += app.inputs.caches.top_statics.paint(p, layout, ppp, |list| {
         collect_top_statics(list, &ctx, layout);
     });
 

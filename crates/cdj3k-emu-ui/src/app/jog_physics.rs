@@ -4,9 +4,9 @@
 //! encoding of `jog_pos`, `jog_vel` and `jog_touch`, and the entry points that
 //! drag and scroll samples feed.
 
-use cdj3k_emu_panel::JogBrake;
+use cdj3k_emu_panel::{miso_frame, JogBrake};
 
-use super::CdjApp;
+use super::{CdjApp, DeckInputs};
 
 /// Reference angular speed, in rad/s, for the brake stop-time table. TAU is one
 /// turn per second, the reference speed of the EP122 jog load check.
@@ -33,7 +33,7 @@ pub(super) const JOG_VEL_COEFF: f32 = 315.0;
 pub(super) const JOG_VEL_EXP: f32 = 0.906;
 
 /// Ticks per turn in the device's u16 `jog_pos`.
-pub(super) const JOG_TICKS_PER_REV: f32 = 3240.0;
+pub(super) const JOG_TICKS_PER_REV: f32 = miso_frame::JOG_TICKS_PER_REV as f32;
 
 // ── Haptic tunables ──────────────────────────────────────────────────────────
 // These are matters of taste. They affect only Force Touch trackpads and the
@@ -117,21 +117,21 @@ impl CdjApp {
     pub(super) fn tick_jog(&mut self, dt: f32) {
         puffin::profile_function!();
         self.jog_ticked_at = std::time::Instant::now();
-        let dragging = self.jog_drag_prev_angle.is_some();
-        self.jog_scroll_hold_sec = (self.jog_scroll_hold_sec - dt).max(0.0);
-        let scroll_active = self.jog_scroll_hold_sec > 0.0;
+        let dragging = self.inputs.jog_drag_prev_angle.is_some();
+        self.inputs.jog_scroll_hold_sec = (self.inputs.jog_scroll_hold_sec - dt).max(0.0);
+        let scroll_active = self.inputs.jog_scroll_hold_sec > 0.0;
         if !dragging && !scroll_active {
             // Clear the grip mode once the scroll or drag has ended.
-            self.jog_grip_drag = false;
+            self.inputs.jog_grip_drag = false;
         }
-        let grip = self.jog_grip_drag;
+        let grip = self.inputs.jog_grip_drag;
         // After a scratch-zone slingshot, keep the touch flag set for
         // JOG_RELEASE_TOUCH_PULSE_SEC so the firmware sees the flick over
         // several MISO polls. The pulse is short enough to stay below the
         // held-platter brake.
-        let release_pulse = self.jog_release_touch_pulse_remaining_sec > 0.0;
-        self.jog_release_touch_pulse_remaining_sec =
-            (self.jog_release_touch_pulse_remaining_sec - dt).max(0.0);
+        let release_pulse = self.inputs.jog_release_touch_pulse_remaining_sec > 0.0;
+        self.inputs.jog_release_touch_pulse_remaining_sec =
+            (self.inputs.jog_release_touch_pulse_remaining_sec - dt).max(0.0);
         let touch_active = ((dragging || scroll_active) && !grip) || release_pulse;
 
         // Use the model's fixed stop time, or interpolate the knob's stop time
@@ -154,13 +154,13 @@ impl CdjApp {
         // During a drag or scroll, jog_apply_delta moves jog_angle and the
         // hand sets jog_omega. A brake there would zero the speed of any turn
         // slower than about `brake · JOG_INPUT_RESPONSE_TIME_SEC`.
-        if self.jog_omega != 0.0 && !dragging && !scroll_active {
-            self.jog_angle += self.jog_omega * dt;
+        if self.inputs.jog_omega != 0.0 && !dragging && !scroll_active {
+            self.inputs.jog_angle += self.inputs.jog_omega * dt;
             self.jog_apply_friction(dt, brake);
         }
 
         self.jog_update_encoded_state(touch_active, dt);
-        self.jog_touch_active = touch_active;
+        self.inputs.jog_touch_active = touch_active;
 
         self.debug.jog_brake = brake;
     }
@@ -171,17 +171,18 @@ impl CdjApp {
 
         let (new_pos, new_rps, tick_delta) = self.jog_advance_position(dt);
         self.jog_haptic_detents(tick_delta);
-        let new_vel = encode_jog_vel(self.jog_omega);
-        let new_touch = encode_jog_touch(touch_active, self.jog_omega, self.jog_touch);
+        let new_vel = encode_jog_vel(self.inputs.jog_omega);
+        let new_touch =
+            encode_jog_touch(touch_active, self.inputs.jog_omega, self.inputs.jog_touch);
 
-        let changed = new_pos != self.jog_pos
-            || new_vel != self.jog_vel
-            || new_touch != self.jog_touch
-            || new_rps != self.jog_rps;
-        self.jog_rps = new_rps;
-        self.jog_pos = new_pos;
-        self.jog_vel = new_vel;
-        self.jog_touch = new_touch;
+        let changed = new_pos != self.inputs.jog_pos
+            || new_vel != self.inputs.jog_vel
+            || new_touch != self.inputs.jog_touch
+            || new_rps != self.inputs.jog_rps;
+        self.inputs.jog_rps = new_rps;
+        self.inputs.jog_pos = new_pos;
+        self.inputs.jog_vel = new_vel;
+        self.inputs.jog_touch = new_touch;
         if changed {
             self.inject_jog();
         }
@@ -192,15 +193,19 @@ impl CdjApp {
     /// new `jog_pos`, the platter's turns per second this tick (its coast while
     /// free, the hand's motion while held) and the ticks it moved.
     fn jog_advance_position(&mut self, dt: f32) -> (u16, f32, f32) {
-        let angle_delta = self.jog_angle - self.jog_angle_last_encoded;
-        self.jog_angle_last_encoded = self.jog_angle;
-        self.jog_revs += f64::from(angle_delta / std::f32::consts::TAU);
+        let angle_delta = self.inputs.jog_angle - self.inputs.jog_angle_last_encoded;
+        self.inputs.jog_angle_last_encoded = self.inputs.jog_angle;
+        self.inputs.jog_revs += f64::from(angle_delta / std::f32::consts::TAU);
         let new_rps = angle_delta / std::f32::consts::TAU / dt.max(DT_FLOOR);
         let tick_delta = angle_delta * JOG_TICKS_PER_REV / std::f32::consts::TAU;
-        self.jog_accum += tick_delta;
-        let ticks = self.jog_accum.trunc() as i32;
-        self.jog_accum -= ticks as f32;
-        (self.jog_pos.wrapping_add(ticks as u16), new_rps, tick_delta)
+        self.inputs.jog_accum += tick_delta;
+        let ticks = self.inputs.jog_accum.trunc() as i32;
+        self.inputs.jog_accum -= ticks as f32;
+        (
+            self.inputs.jog_pos.wrapping_add(ticks as u16),
+            new_rps,
+            tick_delta,
+        )
     }
 
     /// Fires one Taptic Engine pulse per HAPTIC_TICKS_PER_CLICK ticks of
@@ -212,17 +217,17 @@ impl CdjApp {
     /// actuator, so this function requests a click at every detent crossing
     /// and the platform layer decides what to do with it.
     fn jog_haptic_detents(&mut self, tick_delta: f32) {
-        self.jog_haptic_accum += tick_delta.abs();
-        if self.jog_haptic_accum < HAPTIC_TICKS_PER_CLICK {
+        self.inputs.jog_haptic_accum += tick_delta.abs();
+        if self.inputs.jog_haptic_accum < HAPTIC_TICKS_PER_CLICK {
             return;
         }
-        let waveform = haptic_waveform(self.jog_omega.abs() / std::f32::consts::TAU);
+        let waveform = haptic_waveform(self.inputs.jog_omega.abs() / std::f32::consts::TAU);
 
         // Drain the accumulator even when haptics are off; otherwise turning
         // them back on after a long spin would fire the stored clicks at once.
         let enabled = cdj3k_emu_platform::menu_state::lock().haptic_enabled;
-        while self.jog_haptic_accum >= HAPTIC_TICKS_PER_CLICK {
-            self.jog_haptic_accum -= HAPTIC_TICKS_PER_CLICK;
+        while self.inputs.jog_haptic_accum >= HAPTIC_TICKS_PER_CLICK {
+            self.inputs.jog_haptic_accum -= HAPTIC_TICKS_PER_CLICK;
             if enabled {
                 for _ in 0..HAPTIC_PULSES_PER_CLICK {
                     cdj3k_emu_platform::haptic::actuate(waveform);
@@ -234,22 +239,22 @@ impl CdjApp {
     /// Applies the linear brake to `jog_omega` while the platter coasts.
     fn jog_apply_friction(&mut self, dt: f32, brake: f32) {
         let dec = brake * dt;
-        if self.jog_omega.abs() <= dec {
-            self.jog_omega = 0.0;
+        if self.inputs.jog_omega.abs() <= dec {
+            self.inputs.jog_omega = 0.0;
             // Do not reset `jog_haptic_accum` here. A slow scroll comes to rest
             // between events, so a reset at zero would discard the slow
             // progress and no click would fire.
             // A partial accumulator kept across a long pause makes the next
             // click at most one detent early.
         } else {
-            self.jog_omega -= dec * self.jog_omega.signum();
+            self.inputs.jog_omega -= dec * self.inputs.jog_omega.signum();
         }
     }
 
     /// The platter's drawn rotation, in radians clockwise, modulo TAU. A -π/2
     /// phase puts zero at 12 o'clock.
     pub(super) fn jog_display_angle(&self) -> f32 {
-        (self.jog_angle - std::f32::consts::FRAC_PI_2).rem_euclid(std::f32::consts::TAU)
+        (self.inputs.jog_angle - std::f32::consts::FRAC_PI_2).rem_euclid(std::f32::consts::TAU)
     }
 
     /// Current JOG ADJUST value, clamped to `[0, 1]`.
@@ -259,7 +264,7 @@ impl CdjApp {
 
     /// The platter's angular velocity, in rad/s.
     pub(super) fn jog_angular_velocity(&self) -> f32 {
-        self.jog_omega
+        self.inputs.jog_omega
     }
 
     pub(super) fn set_jog_adjust(&mut self, v: f32) {
@@ -271,7 +276,7 @@ impl CdjApp {
     /// baseline; later calls compute the signed angular delta and update
     /// `jog_angle` and `jog_omega`.
     pub(super) fn jog_drag_sample(&mut self, pointer_angle: f32, dt: f32) {
-        if let Some(prev) = self.jog_drag_prev_angle {
+        if let Some(prev) = self.inputs.jog_drag_prev_angle {
             // Wrap the delta into [-π, π], so crossing the ±π seam takes the
             // short way.
             let mut d = pointer_angle - prev;
@@ -283,7 +288,7 @@ impl CdjApp {
             }
             self.jog_apply_delta(d, dt, "drag");
         }
-        self.jog_drag_prev_angle = Some(pointer_angle);
+        self.inputs.jog_drag_prev_angle = Some(pointer_angle);
     }
 
     /// Applies an angular increment to the jog and updates its angular
@@ -293,8 +298,8 @@ impl CdjApp {
         // The response does not depend on the frame rate.
         let alpha = 1.0 - (-dt / JOG_INPUT_RESPONSE_TIME_SEC).exp();
         let omega_sample = delta_rad / dt;
-        self.jog_angle += delta_rad;
-        self.jog_omega += (omega_sample - self.jog_omega) * alpha;
+        self.inputs.jog_angle += delta_rad;
+        self.inputs.jog_omega += (omega_sample - self.inputs.jog_omega) * alpha;
         self.debug.jog_source = source;
         self.debug.jog_delta_rad = delta_rad;
         self.debug.jog_dt = dt;
@@ -308,8 +313,8 @@ impl CdjApp {
     /// Feeds a wheel-scroll jog sample, already converted to radians. With
     /// `grip` set the jog bytes carry no touch; without it they carry a touch.
     pub(super) fn jog_scroll_sample(&mut self, delta_rad: f32, dt: f32, grip: bool) {
-        self.jog_grip_drag = grip;
-        self.jog_scroll_hold_sec = JOG_SCROLL_HOLD_SEC;
+        self.inputs.jog_grip_drag = grip;
+        self.inputs.jog_scroll_hold_sec = JOG_SCROLL_HOLD_SEC;
         self.jog_apply_delta(delta_rad, dt, "scroll");
     }
 
@@ -317,11 +322,11 @@ impl CdjApp {
     /// platter spins freely, and leaves `jog_omega` at its last dragged value
     /// as the release impulse.
     pub(super) fn jog_drag_release(&mut self) {
-        self.jog_drag_prev_angle = None;
+        self.inputs.jog_drag_prev_angle = None;
     }
 
     pub(super) fn jog_is_dragging(&self) -> bool {
-        self.jog_drag_prev_angle.is_some()
+        self.inputs.jog_drag_prev_angle.is_some()
     }
 
     /// Replaces the angular velocity with `omega`, in rad/s, and ends any
@@ -332,15 +337,24 @@ impl CdjApp {
     /// (anchored in the grip ring), it is a bend with no change to the touch
     /// byte.
     pub(super) fn jog_apply_impulse(&mut self, omega: f32, scratch_mode: bool) {
-        self.jog_drag_prev_angle = None;
-        self.jog_omega = omega;
+        self.inputs.jog_drag_prev_angle = None;
+        self.inputs.jog_omega = omega;
         if scratch_mode {
-            self.jog_release_touch_pulse_remaining_sec = JOG_RELEASE_TOUCH_PULSE_SEC;
+            self.inputs.jog_release_touch_pulse_remaining_sec = JOG_RELEASE_TOUCH_PULSE_SEC;
         }
     }
 
     pub(super) fn set_jog_grip_drag(&mut self, grip: bool) {
-        self.jog_grip_drag = grip;
+        self.inputs.jog_grip_drag = grip;
+    }
+}
+
+impl DeckInputs {
+    /// Whether the platter turns, or a drag or a scroll holds it.
+    pub(super) fn jog_in_motion(&self) -> bool {
+        self.jog_omega.abs() > JOG_OMEGA_MOVING_THRESHOLD
+            || self.jog_drag_prev_angle.is_some()
+            || self.jog_scroll_hold_sec > 0.0
     }
 }
 

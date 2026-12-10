@@ -1,5 +1,6 @@
 //! The loop block: IN/CUE, OUT and RELOOP/EXIT, BEAT LOOP and BEAT JUMP.
 
+use crate::app::ui::key_dims;
 use cdj3k_emu_panel::{Btn, Lamp};
 use egui::FontFamily;
 
@@ -13,8 +14,8 @@ use crate::app::ui::{DoubleBorderSpec, StrokeSpec, COL_AMBER};
 pub(super) const PERF_LOOP_U_MID: f32 = 0.568;
 pub(super) const PERF_BEAT_LOOP_U_MID: f32 = 0.569;
 
-pub(super) const PERF_LOOP_SIZE_R: f32 = 70.0;
-pub(super) const PERF_RELOOP_SIZE_R: f32 = 55.0;
+pub(super) const PERF_LOOP_SIZE_R: f32 = key_dims::LOOP_R;
+pub(super) const PERF_RELOOP_SIZE_R: f32 = key_dims::RELOOP_R;
 pub(super) const PERF_LOOP_FONT_SIZE: f32 = 150.0;
 pub(super) const PERF_LOOP_LINE_THICKNESS: f32 = 4.0;
 pub(super) const PERF_LOOP_LINE_1_LENGTH: f32 = 47.0;
@@ -28,18 +29,18 @@ pub(super) const PERF_LOOP_SUBLABEL_H: f32 = 40.0;
 
 pub(super) const PERF_BEAT_LOOP_LINE_THICKNESS: f32 = 4.0;
 pub(super) const PERF_BEAT_LOOP_LINE_LENGTH: f32 = 112.0;
-pub(super) const PERF_BEAT_LOOP_PAIR_R: f32 = 50.0;
-pub(super) const PERF_BEAT_LOOP_INNER_STROKE: f32 = 8.0;
-pub(super) const PERF_BEAT_LOOP_OUTER_STROKE: f32 = 4.0;
+pub(super) const PERF_BEAT_LOOP_PAIR_R: f32 = key_dims::BEAT_LOOP_R;
+pub(super) const PERF_BEAT_LOOP_INNER_STROKE: f32 = key_dims::BEAT_LOOP_INNER;
+pub(super) const PERF_BEAT_LOOP_OUTER_STROKE: f32 = key_dims::BEAT_LOOP_OUTER;
 /// The stroke width of the IN/CUE and OUT lamp ring, which straddles the black
 /// face's edge. The gap closes by the same amount the ring widens, so the
 /// button's outer edge stays put. The ring is narrower than the CUE and PLAY
 /// rims, because it is the whole lit surface and the bloom scales with it, and
 /// because the labels sit close above these two buttons.
-pub(super) const PERF_LOOP_LAMP_STROKE: f32 = 10.0;
-pub(super) const PERF_LOOP_LAMP_GAP: f32 = 5.0;
+pub(super) const PERF_LOOP_LAMP_STROKE: f32 = key_dims::LOOP_LAMP_STROKE;
+pub(super) const PERF_LOOP_LAMP_GAP: f32 = key_dims::LOOP_LAMP_GAP;
 pub(super) const PERF_BEAT_LOOP_U_OFF_FRAC: f32 = 0.241;
-pub(super) const PERF_BEAT_LOOP_FONT_SIZE: f32 = 48.0;
+pub(super) const PERF_BEAT_LOOP_FONT_SIZE: f32 = key_dims::BEAT_LOOP_FONT;
 pub(super) const PERF_BEAT_LOOP_SUBLABEL_W: f32 = 70.0;
 pub(super) const PERF_BEAT_LOOP_SUBLABEL_H: f32 = 40.0;
 pub(super) const PERF_BEAT_LOOP_SUBLABEL_ROUNDING: f32 = 8.0;
@@ -59,10 +60,10 @@ pub(super) const PERF_BEAT_JUMP_U_OFF_FRAC: f32 = 0.241;
 pub(super) const PERF_V_BEAT_JUMP_BTNS: f32 = 0.505;
 
 pub(super) const PERF_BEAT_JUMP_BTN_ASPECT_RATIO: f32 = 1.2;
-pub(super) const PERF_BEAT_JUMP_BTN_SIZE: f32 = 130.0;
-pub(super) const PERF_BEAT_JUMP_FONT_SIZE: f32 = 34.0;
-pub(super) const PERF_BEAT_JUMP_BTN_INNER_STROKE: f32 = 1.0;
-pub(super) const PERF_BEAT_JUMP_BTN_OUTER_STROKE: f32 = 4.0;
+pub(super) const PERF_BEAT_JUMP_BTN_SIZE: f32 = key_dims::BEAT_JUMP_W;
+pub(super) const PERF_BEAT_JUMP_FONT_SIZE: f32 = key_dims::BEAT_JUMP_FONT;
+pub(super) const PERF_BEAT_JUMP_BTN_INNER_STROKE: f32 = key_dims::BEAT_JUMP_INNER;
+pub(super) const PERF_BEAT_JUMP_BTN_OUTER_STROKE: f32 = key_dims::BEAT_JUMP_OUTER;
 
 /// IN/CUE, OUT and RELOOP/EXIT.
 pub(super) fn draw_loop(app: &mut CdjApp, ui: &mut egui::Ui, layout: &UiScale) {

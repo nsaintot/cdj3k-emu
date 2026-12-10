@@ -19,11 +19,11 @@ fn color_to_u32(c: Color32) -> u32 {
 }
 
 impl CdjApp {
-    /// Where `btn` sits in the frame of the player on screen, or `None` if
-    /// that player has no such button. A slate then sends nothing for a
-    /// control the player lacks.
+    /// Where `btn` of the active deck (see [`Self::with_deck`]) sits in the
+    /// frame of the player on screen, or `None` if that player has no such
+    /// button. A slate then sends nothing for a control the player lacks.
     pub(super) fn button(&self, btn: Btn) -> Option<(usize, u8)> {
-        self.model.button(btn)
+        self.model.deck_button(self.deck, btn)
     }
 
     /// The press and release logic that every button shares, with an optional
@@ -89,7 +89,7 @@ impl CdjApp {
             ui::draw_cache::BtnCacheKey::new(rect, state, is_pressed, ui.ctx().pixels_per_point());
         let ctx = ui.ctx().clone();
         let painter = ui.painter().clone();
-        let shapes = self.caches.btn.get_or_build(id, cache_key, |list| {
+        let shapes = self.inputs.caches.btn.get_or_build(id, cache_key, |list| {
             ui::collect_button(
                 list,
                 &ctx,
@@ -138,6 +138,7 @@ impl CdjApp {
             ui::draw_cache::BtnCacheKey::new(rect, state, is_pressed, ui.ctx().pixels_per_point());
         let painter = ui.painter().clone();
         let shapes = self
+            .inputs
             .caches
             .btn
             .get_or_build(id, cache_key, |list| collect(list, is_pressed));
@@ -185,7 +186,7 @@ impl CdjApp {
             ui::draw_cache::BtnCacheKey::new(rect, state, is_pressed, ui.ctx().pixels_per_point());
         let ctx = ui.ctx().clone();
         let painter = ui.painter().clone();
-        let shapes = self.caches.btn.get_or_build(id, cache_key, |list| {
+        let shapes = self.inputs.caches.btn.get_or_build(id, cache_key, |list| {
             ui::collect_circle_button(
                 list,
                 &ctx,
@@ -251,7 +252,7 @@ impl CdjApp {
         );
         let ctx = ui.ctx().clone();
         let painter = ui.painter().clone();
-        let shapes = self.caches.btn.get_or_build(id, cache_key, |list| {
+        let shapes = self.inputs.caches.btn.get_or_build(id, cache_key, |list| {
             ui::collect_arc_quad_button(
                 list,
                 &ctx,

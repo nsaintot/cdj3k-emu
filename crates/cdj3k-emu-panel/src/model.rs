@@ -8,8 +8,8 @@ use std::fmt;
 
 use crate::button::Btn;
 use crate::frame::FrameBit;
-use crate::miso_frame::{self, PanelState, MISO_SIZE};
-use crate::mosi_frame::{MosiFrame, MOSI_SIZE};
+use crate::miso_frame::{self, PanelState};
+use crate::mosi_frame::MosiFrame;
 use crate::spec::ModelSpec;
 use crate::{cdj1500x, cdj3k, cdj3kx};
 
@@ -86,23 +86,52 @@ impl Model {
         self.spec().miso.button(btn)
     }
 
+    /// Where `btn` of deck `deck` (0 for the first deck) sits in this
+    /// player's frame. A single player has only deck 0.
+    pub fn deck_button(self, deck: usize, btn: Btn) -> Option<FrameBit> {
+        self.spec().miso.deck_button(deck, btn)
+    }
+
+    /// The length of this player's MISO frame on the control socket.
+    pub fn miso_len(self) -> usize {
+        self.spec().miso.frame_len()
+    }
+
+    /// The length of this player's MOSI frame on the control socket.
+    pub fn mosi_len(self) -> usize {
+        self.spec().mosi.frame_len()
+    }
+
     /// [`Model::button`] from a written name: a [`Btn::name`]
     /// (case-insensitive) or a raw frame bit (see [`miso_frame::raw_bit`]). A
     /// raw bit is an address in the player's own frame and is taken as
     /// written.
     pub fn button_by_name(self, name: &str) -> Option<FrameBit> {
-        miso_frame::raw_bit(name).or_else(|| self.button(Btn::from_name(name)?))
+        miso_frame::raw_bit(name, self.miso_len()).or_else(|| self.button(Btn::from_name(name)?))
     }
 
     /// This player's MISO frame for `state`.
-    pub fn encode(self, state: &PanelState) -> [u8; MISO_SIZE] {
+    pub fn encode(self, state: &PanelState) -> Vec<u8> {
         self.spec().miso.encode(state)
     }
 
-    /// A MOSI frame read through this player's codec.
-    pub fn mosi_frame(self, bytes: [u8; MOSI_SIZE]) -> MosiFrame {
+    /// A MOSI frame read through this player's codec for the first deck,
+    /// with its own copy of `bytes`, cut or zero-padded to [`Self::mosi_len`].
+    pub fn mosi_frame(self, bytes: impl AsRef<[u8]>) -> MosiFrame<'static> {
+        self.mosi_view(bytes.as_ref(), 0).into_owned()
+    }
+
+    /// A MOSI frame read through this player's codec for deck `deck` (0 for
+    /// the first deck), borrowing `bytes` when they are [`Self::mosi_len`]
+    /// long.
+    pub fn mosi_view(self, bytes: &[u8], deck: usize) -> MosiFrame<'_> {
         let spec = self.spec();
-        MosiFrame::new(bytes, spec.mosi, &spec.leds)
+        MosiFrame::new(bytes, spec.mosi, &spec.leds, deck)
+    }
+
+    /// The decks this unit plays; see [`ModelSpec::decks`].
+    pub fn decks(self) -> usize {
+        self.spec().decks
     }
 
     /// Parse a user spelling, case-insensitive: the slug (`cdj3k`, `cdj3kx`),

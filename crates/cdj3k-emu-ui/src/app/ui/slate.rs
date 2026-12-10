@@ -74,15 +74,17 @@ pub(in crate::app) fn draw_flat_panel(app: &mut CdjApp, ui: &mut egui::Ui, panel
 
     // The chassis is static and is rebuilt only on a resize.
     app.frame_shape_count += app
+        .inputs
         .caches
         .chassis_bg
         .paint(&p, &layout, ppp, |list| (panel.chassis)(list, &layout));
     // The LCD overlay sits on top of all sections; it is static and is rebuilt
     // only on a resize.
-    app.frame_shape_count += app
-        .caches
-        .chassis_lcd_overlay
-        .paint(&p, &layout, ppp, |list| (panel.lcd_overlay)(list, &layout));
+    app.frame_shape_count +=
+        app.inputs
+            .caches
+            .chassis_lcd_overlay
+            .paint(&p, &layout, ppp, |list| (panel.lcd_overlay)(list, &layout));
 
     {
         puffin::profile_scope!("draw_top");

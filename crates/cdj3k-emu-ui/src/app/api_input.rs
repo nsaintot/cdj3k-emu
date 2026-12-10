@@ -144,7 +144,7 @@ impl CdjApp {
 
     /// Move the tempo fader to `pos`, from 0 (full minus) to 1 (full plus).
     pub(super) fn set_tempo(&mut self, pos: f32) {
-        self.tempo = pos.clamp(0.0, 1.0);
+        self.inputs.tempo = pos.clamp(0.0, 1.0);
         self.inject_tempo();
     }
 
@@ -177,7 +177,7 @@ impl CdjApp {
     /// go.
     pub(super) fn stop_api_jog(&mut self) {
         if self.api.jog.take().is_some() {
-            self.jog_scroll_hold_sec = 0.0;
+            self.inputs.jog_scroll_hold_sec = 0.0;
             self.jog_apply_impulse(0.0, false);
         }
     }
@@ -191,7 +191,7 @@ impl CdjApp {
     pub(super) fn jog_busy(&self) -> bool {
         self.api.jog.is_some()
             || self.jog_angular_velocity().abs() > JOG_OMEGA_MOVING_THRESHOLD
-            || self.jog_scroll_hold_sec > 0.0
+            || self.inputs.jog_scroll_hold_sec > 0.0
     }
 
     /// Advance the API's jog turn to now, as a scroll sample does. At the end
@@ -217,10 +217,10 @@ impl CdjApp {
         jog.left_rad -= delta;
         self.jog_scroll_sample(delta, dt, !jog.top);
         if done {
-            self.jog_scroll_hold_sec = 0.0;
+            self.inputs.jog_scroll_hold_sec = 0.0;
             self.jog_apply_impulse(0.0, false);
         } else {
-            self.jog_scroll_hold_sec = API_JOG_HOLD_SEC;
+            self.inputs.jog_scroll_hold_sec = API_JOG_HOLD_SEC;
             self.api.jog = Some(jog);
         }
     }
@@ -242,7 +242,7 @@ impl CdjApp {
 
     /// The latest LED frame from the guest. It is read from the stream, so
     /// it is current while the window is hidden and draws nothing.
-    pub(super) fn live_mosi(&self) -> MosiFrame {
+    pub(super) fn live_mosi(&self) -> MosiFrame<'static> {
         self.model.mosi_frame(self.ctrl_stream.peek_latest_mosi())
     }
 
@@ -284,7 +284,7 @@ impl CdjApp {
             "held": names(&self.api.btns),
             "cleared": names(&self.cleared_bits),
             "touch": self.api.touch.then_some(self.lcd_touch).flatten(),
-            "tempo": self.tempo,
+            "tempo": self.inputs.tempo,
             "rotary": self.rotary,
             "tilted": self.tilted,
             "miso": hex(&self.last_miso),

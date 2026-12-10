@@ -1,5 +1,5 @@
 use crate::app::ui::draw_direction::{self, DirectionPlacement};
-use crate::app::ui::{DoubleBorderSpec, StrokeSpec, COL_WHITE};
+use crate::app::ui::{condensed_family, DoubleBorderSpec, StrokeSpec, COL_WHITE};
 use cdj3k_emu_panel::Btn;
 use cdj3k_emu_panel::{mosi_frame, Lamp};
 use egui::{Color32, FontFamily, Pos2, Rect, Vec2};
@@ -99,9 +99,13 @@ pub(super) fn draw_left_section(
     // ── Static labels and chrome (rebuilt only on resize) ─────────────────
     let ppp = ui.ctx().pixels_per_point();
     let ctx = ui.ctx().clone();
-    app.frame_shape_count += app.caches.left_statics.paint(p, layout, ppp, |list| {
-        statics::collect_left_statics(list, &ctx, layout);
-    });
+    app.frame_shape_count += app
+        .inputs
+        .caches
+        .left_statics
+        .paint(p, layout, ppp, |list| {
+            statics::collect_left_statics(list, &ctx, layout);
+        });
 
     draw_usb_slot(app, ui, p, layout, &USB_1);
     draw_usb_slot(app, ui, p, layout, &USB_2);
@@ -192,7 +196,7 @@ fn draw_slip_quantize(app: &mut CdjApp, ui: &mut egui::Ui, layout: &UiScale) {
         Some(COL_WHITE),
         Some(slip_nudge),
         Some(slip_border),
-        FontFamily::Name(cdj3k_emu_platform::fonts::NIMBUS_SANS_CONDENSED.into()),
+        condensed_family(),
         "quantize",
         Btn::Quantize,
     );

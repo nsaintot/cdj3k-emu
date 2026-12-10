@@ -5,7 +5,7 @@ use cdj3k_emu_panel::mosi_frame::{
 };
 use cdj3k_emu_panel::{cdj3k, cdj3kx, Lamp, Model};
 
-fn frame(raw: [u8; MOSI_SIZE], model: Model) -> MosiFrame {
+fn frame(raw: [u8; MOSI_SIZE], model: Model) -> MosiFrame<'static> {
     model.mosi_frame(raw)
 }
 

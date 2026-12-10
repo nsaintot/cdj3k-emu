@@ -3,12 +3,10 @@
 use cdj3k_emu_panel::{mosi_frame, Btn, Lamp};
 use egui::{Color32, FontFamily, Pos2, Rect, Stroke, Vec2};
 
-use super::super::{
-    draw_bordered_rect_section, ButtonType, CdjApp, UiScale, COL_BLACK, COL_BTN, COL_BTN_HOT,
-    COL_BTN_TEXT, COL_DARK, COL_SILVER,
-};
+use super::super::{ButtonType, CdjApp, UiScale, COL_BTN, COL_DARK, COL_SILVER};
 use super::PERF_TRANSPORT_COL_REF;
-use crate::app::ui::{DoubleBorderSpec, StrokeSpec};
+use crate::app::ui::draw_cache::ShapeList;
+use crate::app::ui::{usb_casing, DoubleBorderSpec, StrokeSpec};
 
 // ── USB 1 slot, at the top of the transport column ───────────────────────────
 // The CDJ-3000X stacks the slot: the name, the rating, the casing, the light
@@ -56,41 +54,9 @@ pub(super) const PERF_USB_STOP_BTN_OUTER_STROKE: f32 = 2.0;
 pub(super) const PERF_U_USB_MOUNT: f32 = 0.331;
 pub(super) const PERF_V_USB_MOUNT: f32 = 0.055;
 
-/// The USB MOUNT casing (bezel) is `mount_rect`. Inside the casing, a
-/// double-bordered rectangle forms the receptacle opening, and the tongue bar
-/// sits inside that.
-pub(super) const PERF_USB_MOUNT_W: f32 = 200.0;
-pub(super) const PERF_USB_MOUNT_H: f32 = 200.0;
-/// Only the casing's bottom corners are radiused; the top two stay square.
-pub(super) const PERF_USB_MOUNT_BOTTOM_R: f32 = 12.0;
 /// Height of the light band, which sits flush on the cavity floor and spans its
 /// full width.
 pub(super) const PERF_USB_STRIP_H: f32 = 13.0;
-/// Casing, outside in: the panel's black, a thicker grey, then black.
-pub(super) const PERF_USB_MOUNT_BORDER_INNER_STROKE: f32 = 3.0;
-pub(super) const PERF_USB_MOUNT_BORDER_OUTER_STROKE: f32 = 6.0;
-pub(super) const PERF_USB_MOUNT_BORDER_GAP: f32 = 2.0;
-/// Vertical offset of the receptacle frame from the centre of the mount cavity
-/// (ref units). The receptacle sits high in the casing, which leaves room for
-/// the band below.
-pub(super) const PERF_USB_CONNECTOR_V_OFF: f32 = -26.0;
-/// Port housing: the opened trap around the receptacle. Its sides and its
-/// top edge, which is the trap's handle, run to the casing's inner border; the bottom
-/// edge sits the same distance below the port glyph as the handle sits above it.
-pub(super) const PERF_USB_PORT_HOUSING_STROKE: f32 = 3.0;
-pub(super) const PERF_USB_PORT_HOUSING_TOP_STROKE: f32 = 9.0;
-pub(super) const PERF_USB_CONNECTOR_W: f32 = 104.0;
-pub(super) const PERF_USB_CONNECTOR_H: f32 = 42.0;
-pub(super) const PERF_USB_CONNECTOR_ROUNDING: f32 = 2.0;
-pub(super) const PERF_USB_CONNECTOR_INNER_STROKE: f32 = 2.5;
-pub(super) const PERF_USB_CONNECTOR_OUTER_STROKE: f32 = 5.0;
-pub(super) const PERF_USB_CONNECTOR_BORDER_GAP: f32 = 3.0;
-/// The tongue inside the receptacle opening: its width cap, its height and its
-/// inset from the top of the cavity (ref units).
-pub(super) const PERF_USB_MOUNT_TONGUE_W_FRAC: f32 = 0.88;
-pub(super) const PERF_USB_MOUNT_TONGUE_H: f32 = 10.0;
-pub(super) const PERF_USB_MOUNT_TONGUE_TOP_PAD: f32 = 6.0;
-pub(super) const PERF_USB_MOUNT_TONGUE_ROUNDING: f32 = 2.0;
 /// USB 1's open tray: its offsets from the casing centre, its width, its
 /// handle dome and its stroke.
 pub(super) const PERF_USB_TRAY_TOP_DY: f32 = -79.0;
@@ -159,22 +125,15 @@ pub(super) fn draw_usb_slot(
 
     let mount_center =
         layout.sp_in_rect(PERF_TRANSPORT_COL_REF, PERF_U_USB_MOUNT, PERF_V_USB_MOUNT) + shift;
-    let mount_size = Vec2::new(layout.sc(PERF_USB_MOUNT_W), layout.sc(PERF_USB_MOUNT_H));
-    let mount_rect = Rect::from_center_size(mount_center, mount_size);
+    let u = |v: f32| layout.sc(v);
+    let mount_rect = Rect::from_center_size(mount_center, Vec2::splat(u(usb_casing::CASING)));
 
-    paint_usb_casing(p, layout, mount_rect, lit, usb_drive);
-
-    // The receptacle opening has its own double border, separate from the
-    // casing border.
-    let connector_size = Vec2::new(
-        layout.sc(PERF_USB_CONNECTOR_W),
-        layout.sc(PERF_USB_CONNECTOR_H),
-    );
-    let connector_rect = Rect::from_center_size(
-        mount_center + Vec2::new(0.0, layout.sc(PERF_USB_CONNECTOR_V_OFF)),
-        connector_size,
-    );
-    paint_port_housing(p, layout, mount_rect, connector_rect);
+    paint_collected(p, |list| usb_casing::collect_casing(list, mount_rect, &u));
+    paint_usb_band(p, layout, mount_rect, lit, usb_drive);
+    let connector_rect = usb_casing::port_rect(mount_center, &u);
+    paint_collected(p, |list| {
+        usb_casing::collect_port_housing(list, mount_rect, connector_rect, &u);
+    });
 
     if !slot.type_c {
         crate::app::ui::draw_usb_tray(
@@ -194,7 +153,9 @@ pub(super) fn draw_usb_slot(
     if slot.type_c {
         paint_usb_c(p, layout, connector_rect);
     } else {
-        paint_usb_a(p, layout, connector_rect);
+        paint_collected(p, |list| {
+            usb_casing::collect_usb_a(list, connector_rect, &u)
+        });
         // Reserve the mount's hit area; no click handler uses it yet.
         let _resp = ui.interact(
             mount_rect,
@@ -205,111 +166,45 @@ pub(super) fn draw_usb_slot(
     draw_usb_stop(app, ui, layout, slot, shift);
 }
 
-/// Paints the port housing under the receptacle. Three of its edges run to
-/// the casing's inner border, so the trap and the casing read as one piece.
-/// Strokes are centred on their edge, so each edge is placed half its own
-/// width outside the face it presents.
-fn paint_port_housing(p: &egui::Painter, layout: &UiScale, mount_rect: Rect, connector_rect: Rect) {
-    let inset = layout.sc(PERF_USB_MOUNT_BORDER_INNER_STROKE);
-    let side_w = layout.sc(PERF_USB_PORT_HOUSING_STROKE);
-    let top_w = layout.sc(PERF_USB_PORT_HOUSING_TOP_STROKE);
-    let top_y = mount_rect.top() + inset + top_w * 0.5;
-    let clearance = connector_rect.top() - (top_y + top_w * 0.5);
-    let housing = Rect::from_min_max(
-        Pos2::new(mount_rect.left() + inset, top_y),
-        Pos2::new(
-            mount_rect.right() - inset,
-            connector_rect.bottom() + clearance + side_w * 0.5,
-        ),
-    );
-    p.rect_stroke(
-        housing,
-        0.0,
-        Stroke::new(side_w, COL_BTN_HOT),
-        egui::StrokeKind::Middle,
-    );
-    p.line_segment(
-        [housing.left_top(), housing.right_top()],
-        Stroke::new(top_w, COL_BTN_HOT),
-    );
+/// Paints what `collect` adds to a fresh [`ShapeList`].
+fn paint_collected(p: &egui::Painter, collect: impl FnOnce(&mut ShapeList)) {
+    let mut list = ShapeList::default();
+    collect(&mut list);
+    p.extend(list.into_shapes());
 }
 
-fn paint_usb_casing(
+/// The light band on the casing's cavity floor, across its full width. It is
+/// dim while the slot is idle and lit while the lamp is on.
+fn paint_usb_band(
     p: &egui::Painter,
     layout: &UiScale,
     mount_rect: Rect,
     lit: Option<Color32>,
     usb_drive: f32,
 ) {
-    // Casing, outside in: black, a thicker grey, black, then the cavity.
-    // The outermost black is the panel the casing sits on; the grey and the
-    // inner black are the spec's two strokes. Only the bottom corners are
-    // radiused, so these are painted with a per-corner rounding instead of
-    // draw_bordered_rect_section's single value.
-    let mount_border = DoubleBorderSpec::from_strokes_with_gap(
-        StrokeSpec {
-            width: layout.sc(PERF_USB_MOUNT_BORDER_INNER_STROKE),
-            color: COL_BLACK,
+    let br = layout.sc(usb_casing::CASING_BOTTOM_R);
+    let inset = layout.sc(usb_casing::CASING_INNER);
+    let band_h = layout.sc(PERF_USB_STRIP_H);
+    let band = Rect::from_min_max(
+        Pos2::new(
+            mount_rect.left() + inset,
+            mount_rect.bottom() - inset - band_h,
+        ),
+        Pos2::new(mount_rect.right() - inset, mount_rect.bottom() - inset),
+    );
+    let strip_col = lit
+        .map(|c| c.gamma_multiply(usb_drive))
+        .unwrap_or(COL_SILVER.gamma_multiply(0.30));
+    p.rect_filled(
+        band,
+        egui::epaint::CornerRadiusF32 {
+            nw: 0.0,
+            ne: 0.0,
+            sw: br * 0.55,
+            se: br * 0.55,
         },
-        StrokeSpec {
-            width: layout.sc(PERF_USB_MOUNT_BORDER_OUTER_STROKE),
-            color: COL_SILVER,
-        },
-        layout.sc(PERF_USB_MOUNT_BORDER_GAP),
+        strip_col,
     );
-    let br = layout.sc(PERF_USB_MOUNT_BOTTOM_R);
-    let round = egui::epaint::CornerRadiusF32 {
-        nw: 0.0,
-        ne: 0.0,
-        sw: br,
-        se: br,
-    };
-    let round_outer = egui::epaint::CornerRadiusF32 {
-        nw: 0.0,
-        ne: 0.0,
-        sw: br + mount_border.gap,
-        se: br + mount_border.gap,
-    };
-    p.rect_filled(mount_rect, round, COL_DARK);
-    p.rect_stroke(
-        mount_rect.expand(mount_border.gap),
-        round_outer,
-        mount_border.outer.stroke(),
-        egui::StrokeKind::Middle,
-    );
-    p.rect_stroke(
-        mount_rect,
-        round,
-        mount_border.inner.stroke(),
-        egui::StrokeKind::Middle,
-    );
-
-    // The light band sits flush on the cavity floor, across its full width.
-    {
-        let inset = layout.sc(PERF_USB_MOUNT_BORDER_INNER_STROKE);
-        let band_h = layout.sc(PERF_USB_STRIP_H);
-        let band = Rect::from_min_max(
-            Pos2::new(
-                mount_rect.left() + inset,
-                mount_rect.bottom() - inset - band_h,
-            ),
-            Pos2::new(mount_rect.right() - inset, mount_rect.bottom() - inset),
-        );
-        // The band is dim while the slot is idle and lit while the lamp is on.
-        let strip_col = lit
-            .map(|c| c.gamma_multiply(usb_drive))
-            .unwrap_or(COL_SILVER.gamma_multiply(0.30));
-        p.rect_filled(
-            band,
-            egui::epaint::CornerRadiusF32 {
-                nw: 0.0,
-                ne: 0.0,
-                sw: br * 0.55,
-                se: br * 0.55,
-            },
-            strip_col,
-        );
-    }
 }
 
 /// Type-C: a stadium on the USB-A receptacle's centre.
@@ -326,53 +221,6 @@ fn paint_usb_c(p: &egui::Painter, layout: &UiScale, connector_rect: Rect) {
         pill,
         pill_r,
         Stroke::new(stroke_w, COL_SILVER),
-        egui::StrokeKind::Middle,
-    );
-}
-
-/// USB-A: the receptacle opening with its own double border, and the
-/// tongue inside it.
-fn paint_usb_a(p: &egui::Painter, layout: &UiScale, connector_rect: Rect) {
-    let connector_r = layout.sc(PERF_USB_CONNECTOR_ROUNDING);
-    let connector_border = DoubleBorderSpec::from_strokes_with_gap(
-        StrokeSpec {
-            width: layout.sc(PERF_USB_CONNECTOR_INNER_STROKE),
-            color: COL_SILVER,
-        },
-        StrokeSpec {
-            width: layout.sc(PERF_USB_CONNECTOR_OUTER_STROKE),
-            color: COL_BTN_TEXT,
-        },
-        layout.sc(PERF_USB_CONNECTOR_BORDER_GAP),
-    );
-    draw_bordered_rect_section(
-        p,
-        connector_rect,
-        Some(connector_r),
-        Some(COL_DARK),
-        connector_border,
-    );
-
-    // Draw the tongue inside the receptacle cavity, centred at the top.
-    let cavity_inset = layout.sc(PERF_USB_CONNECTOR_INNER_STROKE) * 0.5 + layout.sc(3.0);
-    let cavity = connector_rect.shrink(cavity_inset);
-    let tongue_top = cavity.top() + layout.sc(PERF_USB_MOUNT_TONGUE_TOP_PAD);
-    let max_tongue_h = (cavity.bottom() - tongue_top).max(1.0);
-    let tongue_h = layout
-        .sc(PERF_USB_MOUNT_TONGUE_H)
-        .min(cavity.height() * 0.45)
-        .min(max_tongue_h);
-    let tongue_w = (cavity.width() * PERF_USB_MOUNT_TONGUE_W_FRAC).min(cavity.width());
-    let tongue_rect = Rect::from_min_size(
-        Pos2::new(cavity.center().x - 0.5 * tongue_w, tongue_top),
-        Vec2::new(tongue_w, tongue_h),
-    );
-    let tongue_r = layout.sc(PERF_USB_MOUNT_TONGUE_ROUNDING);
-    p.rect_filled(tongue_rect, tongue_r, COL_SILVER);
-    p.rect_stroke(
-        tongue_rect,
-        tongue_r,
-        Stroke::new(layout.sc(1.5), COL_DARK.gamma_multiply(0.65)),
         egui::StrokeKind::Middle,
     );
 }

@@ -24,6 +24,19 @@ impl StrokeSpec {
     }
 }
 
+/// The condensed Nimbus Sans the decks print some legends in, such as MASTER.
+pub(in crate::app) fn condensed_family() -> egui::FontFamily {
+    egui::FontFamily::Name(cdj3k_emu_platform::fonts::NIMBUS_SANS_CONDENSED.into())
+}
+
+/// Returns the unit vector for a compass bearing in egui screen space, where Y
+/// points down. 0° is north, and the bearing increases clockwise.
+#[inline]
+pub(in crate::app) fn compass_unit(deg: f32) -> Vec2 {
+    let r = deg.to_radians();
+    Vec2::new(r.sin(), -r.cos())
+}
+
 /// Default clear distance between the inner and outer strokes, in screen px.
 pub(in crate::app) const DEFAULT_DOUBLE_BORDER_GAP: f32 = 2.0;
 

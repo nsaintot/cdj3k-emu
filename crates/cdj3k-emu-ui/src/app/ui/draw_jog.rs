@@ -182,7 +182,7 @@ impl CdjApp {
         // Draw the static outer rings, then the dynamic grip, then the static
         // inner rings.
         let (outer, inner_mid, inner_over) = {
-            let cache = self.jog_static_cache.as_ref().unwrap();
+            let cache = self.inputs.jog_static_cache.as_ref().unwrap();
             (
                 cache.outer.clone(),
                 cache.inner_mid.clone(),
@@ -207,9 +207,13 @@ impl CdjApp {
         // resize.
         let ctx = ui.ctx().clone();
         let ppp = ui.ctx().pixels_per_point();
-        self.frame_shape_count += self.caches.jog_statics.paint(p, layout, ppp, |list| {
-            statics::collect_jog_statics(list, &ctx, layout, center, jog_ref, chrome);
-        });
+        self.frame_shape_count += self
+            .inputs
+            .caches
+            .jog_statics
+            .paint(p, layout, ppp, |list| {
+                statics::collect_jog_statics(list, &ctx, layout, center, jog_ref, chrome);
+            });
 
         self.paint_jog_inner_lcd_corner_labels(
             p,
@@ -243,6 +247,7 @@ impl CdjApp {
             ui.ctx().pixels_per_point(),
         );
         if self
+            .inputs
             .jog_static_cache
             .as_ref()
             .is_none_or(|c| c.key != cache_key)
@@ -261,7 +266,7 @@ impl CdjApp {
                 jog_ref,
                 chrome,
             );
-            self.jog_static_cache = Some(JogStaticCache {
+            self.inputs.jog_static_cache = Some(JogStaticCache {
                 key: cache_key,
                 outer: outer.into_shapes(),
                 inner_mid: inner_mid.into_shapes(),

@@ -118,7 +118,7 @@ impl CdjApp {
 
                 let mut snap = snapshot.lock().map(|g| g.clone()).unwrap_or_default();
                 if let Ok(g) = live_mosi.lock() {
-                    snap.led_frame = *g;
+                    snap.led_frame.clone_from(&g);
                 }
                 let guest = guest.lock().map(|g| g.clone()).unwrap_or_default();
                 egui::CentralPanel::default()

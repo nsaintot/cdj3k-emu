@@ -9,7 +9,6 @@ use egui::Color32;
 use cdj3k_emu_platform::menu_state;
 use cdj3k_emu_streams::ctrl_stream::LedState;
 
-use super::jog_physics::JOG_OMEGA_MOVING_THRESHOLD;
 use super::{bloom, boot_overlay, ui, CdjApp, ROTARY_NEUTRAL};
 
 /// The panel frame is all zeroes until the guest drives it. If the guest
@@ -124,12 +123,8 @@ impl CdjApp {
     fn sync_ctrl_stream(&mut self) {
         self.on_ctrl_connect();
 
-        if let Some(ls) = {
-            puffin::profile_scope!("ctrl_take");
-            self.ctrl_stream.take()
-        } {
-            self.led_state = ls;
-        }
+        puffin::profile_scope!("ctrl_take");
+        self.ctrl_stream.take_into(&mut self.led_state);
     }
 
     /// On the control channel's rising edge, at each start of the guest, put
@@ -157,6 +152,9 @@ impl CdjApp {
         {
             puffin::profile_scope!("tick_jog");
             self.tick_jog(dt);
+            if self.has_second_deck() {
+                self.with_deck(1, |app| app.tick_jog(dt));
+            }
         }
 
         // Release all Ctrl-latched buttons when Ctrl is no longer held.
@@ -175,9 +173,7 @@ impl CdjApp {
     /// schedules another repaint 16 ms later, and an extra frame is drawn
     /// with no new data.
     fn schedule_animation(&self, ctx: &egui::Context) {
-        let jog_motion = self.jog_omega.abs() > JOG_OMEGA_MOVING_THRESHOLD
-            || self.jog_is_dragging()
-            || self.jog_scroll_hold_sec > 0.0;
+        let jog_motion = self.inputs.jog_in_motion() || self.other_deck.jog_in_motion();
         if jog_motion || self.held_btn.is_some() || !self.latched_btns.is_empty() {
             ctx.request_repaint_after(ANIM_REPAINT_INTERVAL);
         }

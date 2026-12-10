@@ -8,7 +8,7 @@
 
 use std::f32::consts::FRAC_PI_2;
 
-use egui::{Color32, FontFamily, Pos2, Rect, Sense, Stroke};
+use egui::{Color32, FontFamily, Pos2, Rect, Stroke};
 
 use crate::app::ui::draw_cache::ShapeList;
 use crate::app::ui::tilt::{Footprint, Lift, Raised, Rib};
@@ -40,8 +40,6 @@ const INDEX_W_FRAC: f32 = 0.9;
 /// rest position, level with the scale's 0.
 const TRAVEL_TOP: f32 = 1403.5;
 const TRAVEL_BOT: f32 = 1978.0;
-/// Within this fraction of the middle, the cap snaps to it.
-const CENTER_SNAP_ZONE: f32 = 0.02;
 
 /// The scale: its dots, spaced evenly on either side of the 0, and its marks.
 const SCALE_X: f32 = 1221.5;
@@ -119,28 +117,9 @@ pub(super) fn draw_tempo(
     let top = layout.sp(0.0, px(TRAVEL_TOP)).y;
     let bot = layout.sp(0.0, px(TRAVEL_BOT)).y;
 
-    let drag = ui.interact(
-        sbox(layout, SLOT),
-        ui.id().with("tempo_slider"),
-        Sense::drag(),
-    );
-    if drag.dragged() {
-        if let Some(ptr) = drag.interact_pointer_pos() {
-            let t = ((ptr.y - top) / (bot - top)).clamp(0.0, 1.0);
-            let t = if (t - 0.5).abs() < CENTER_SNAP_ZONE {
-                0.5
-            } else {
-                t
-            };
-            let prev = app.tempo;
-            app.tempo = t;
-            if (app.tempo - prev).abs() > 1e-4 {
-                app.inject_tempo();
-            }
-        }
-    }
+    app.drag_tempo(ui, sbox(layout, SLOT), top, bot - top);
 
-    let cap = cap_rect(app.tempo, layout);
+    let cap = cap_rect(app.inputs.tempo, layout);
     let round = layout.sc(CAP_ROUND);
     let flange = lerp(COL_SILVER, COL_CAP_TILTED, t);
     p.rect_filled(cap, round, flange);
@@ -155,7 +134,7 @@ pub(super) fn draw_tempo(
 /// Draws the cap's ridge and its index line after the flange, so that the
 /// tilt can stand them on it.
 pub(super) fn draw_tempo_ridge(app: &CdjApp, p: &egui::Painter, layout: &UiScale) {
-    let cap = cap_rect(app.tempo, layout);
+    let cap = cap_rect(app.inputs.tempo, layout);
     let ridge = Rect::from_center_size(
         cap.center(),
         egui::vec2(cap.width(), cap.height() * RIDGE_H_FRAC),

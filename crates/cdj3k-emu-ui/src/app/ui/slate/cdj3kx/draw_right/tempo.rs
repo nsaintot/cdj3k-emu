@@ -1,7 +1,8 @@
 //! TEMPO range, MASTER TEMPO, the tempo slider and TEMPO RESET.
 
+use crate::app::ui::key_dims;
 use cdj3k_emu_panel::{Btn, Lamp};
-use egui::{Pos2, Rect, Sense, Stroke, Vec2};
+use egui::{Pos2, Rect, Stroke, Vec2};
 
 use super::{CdjApp, UiScale, MODES_COL_REF};
 use crate::app::ui::{
@@ -16,17 +17,17 @@ pub(super) const TEMPO_RANGE_LABEL_V: f32 = 0.546;
 pub(super) const TEMPO_RANGE_SUBLABEL_V: f32 = 0.555;
 pub(super) const TEMPO_RANGE_LABEL_FONT_SIZE: f32 = 32.0;
 pub(super) const TEMPO_RANGE_SUBLABEL_FONT_SIZE: f32 = 30.0;
-pub(super) const TEMPO_RANGE_BTN_R: f32 = 28.0;
-pub(super) const TEMPO_RANGE_INNER_STROKE: f32 = 4.0;
-pub(super) const TEMPO_RANGE_OUTER_STROKE: f32 = 8.0;
+pub(super) const TEMPO_RANGE_BTN_R: f32 = key_dims::TEMPO_RANGE_R;
+pub(super) const TEMPO_RANGE_INNER_STROKE: f32 = key_dims::TEMPO_RANGE_INNER;
+pub(super) const TEMPO_RANGE_OUTER_STROKE: f32 = key_dims::TEMPO_RANGE_OUTER;
 
 pub(super) const MASTER_TEMPO_V: f32 = 0.628;
 pub(super) const MASTER_TEMPO_LABEL_V: f32 = 0.607;
 pub(super) const MASTER_TEMPO_LABEL_FONT_SIZE: f32 = 32.0;
-pub(super) const MASTER_TEMPO_BTN_R: f32 = 28.0;
-pub(super) const MASTER_TEMPO_BTN_FONT_SIZE: f32 = 100.0;
-pub(super) const MASTER_TEMPO_INNER_STROKE: f32 = 4.0;
-pub(super) const MASTER_TEMPO_OUTER_STROKE: f32 = 8.0;
+pub(super) const MASTER_TEMPO_BTN_R: f32 = key_dims::MASTER_TEMPO_R;
+pub(super) const MASTER_TEMPO_BTN_FONT_SIZE: f32 = key_dims::MASTER_TEMPO_FONT;
+pub(super) const MASTER_TEMPO_INNER_STROKE: f32 = key_dims::MASTER_TEMPO_INNER;
+pub(super) const MASTER_TEMPO_OUTER_STROKE: f32 = key_dims::MASTER_TEMPO_OUTER;
 
 // ── Tempo slider ──────────────────────────────────────────────────────────────
 /// Vertical range within MODES_COL_REF, from 0 at the top to 1 at the bottom.
@@ -64,9 +65,6 @@ pub(super) const TEMPO_TRACK_BAR_GAP: f32 = 12.0;
 /// units.
 pub(super) const TEMPO_TRACK_BAR_INSET: f32 = 110.0;
 
-/// A dragged value within this distance of 0.5 snaps to 0.5.
-pub(super) const TEMPO_CENTER_SNAP_ZONE: f32 = 0.02;
-
 /// Knob dimensions in reference units.
 pub(super) const TEMPO_KNOB_H: f32 = 200.0;
 pub(super) const TEMPO_KNOB_W: f32 = 180.0;
@@ -83,13 +81,13 @@ pub(super) const TEMPO_TICK_DOT_R: f32 = 2.0;
 /// Horizontal center of the TEMPO RESET button as a fraction of the MODES column width.
 /// The value puts the center about 34 ref units left of the column's left edge.
 pub(super) const TEMPO_RESET_BTN_X_U: f32 = -0.065;
-pub(super) const TEMPO_RESET_BTN_R: f32 = 28.0;
-pub(super) const TEMPO_RESET_BTN_INNER_STROKE: f32 = 10.0;
-pub(super) const TEMPO_RESET_BTN_OUTER_STROKE: f32 = 5.0;
-pub(super) const TEMPO_RESET_BTN_BORDER_GAP: f32 = 27.0;
+pub(super) const TEMPO_RESET_BTN_R: f32 = key_dims::TEMPO_RESET_R;
+pub(super) const TEMPO_RESET_BTN_INNER_STROKE: f32 = key_dims::TEMPO_RESET_INNER;
+pub(super) const TEMPO_RESET_BTN_OUTER_STROKE: f32 = key_dims::TEMPO_RESET_OUTER;
+pub(super) const TEMPO_RESET_BTN_BORDER_GAP: f32 = key_dims::TEMPO_RESET_GAP;
 pub(super) const TEMPO_RESET_LED_GAP_L: f32 = 60.0;
 pub(super) const TEMPO_RESET_LED_GAP_R: f32 = 20.0;
-pub(super) const TEMPO_RESET_LED_STROKE: f32 = 12.0;
+pub(super) const TEMPO_RESET_LED_STROKE: f32 = key_dims::TEMPO_RESET_LED_STROKE;
 pub(super) const TEMPO_RESET_LABEL_FONT_SIZE: f32 = 28.0;
 pub(super) const TEMPO_RESET_LABEL_GAP: f32 = 68.0;
 
@@ -205,8 +203,8 @@ pub(super) fn draw_tempo_slider(
     layout: &UiScale,
 ) {
     let (slider, backdrop) = tempo_slider_rects(layout);
-    paint_tempo_knob(p, layout, slider, app.tempo);
-    tempo_drag(app, ui, slider, backdrop);
+    paint_tempo_knob(p, layout, slider, app.inputs.tempo);
+    app.drag_tempo(ui, backdrop, slider.top(), slider.height());
     draw_tempo_reset(app, ui, p, layout, slider);
 }
 
@@ -247,27 +245,6 @@ fn paint_tempo_knob(p: &egui::Painter, layout: &UiScale, slider: Rect, tempo: f3
         ],
         Stroke::new(layout.sc(TEMPO_KNOB_LINE_STROKE), COL_WHITE),
     );
-}
-
-/// Handles dragging. The backdrop is the hit area, and the tempo maps to the
-/// range of the slider content.
-fn tempo_drag(app: &mut CdjApp, ui: &mut egui::Ui, slider: Rect, backdrop: Rect) {
-    let drag = ui.interact(backdrop, ui.id().with("tempo_slider"), Sense::drag());
-    if drag.dragged() {
-        if let Some(ptr) = drag.interact_pointer_pos() {
-            let t = ((ptr.y - slider.top()) / slider.height()).clamp(0.0, 1.0);
-            let t = if (t - 0.5).abs() < TEMPO_CENTER_SNAP_ZONE {
-                0.5
-            } else {
-                t
-            };
-            let prev = app.tempo;
-            app.tempo = t;
-            if (app.tempo - prev).abs() > 1e-4 {
-                app.inject_tempo();
-            }
-        }
-    }
 }
 
 /// Draws the TEMPO RESET button, level with the "0" tick at the center of the

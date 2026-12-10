@@ -1,5 +1,6 @@
 //! TRACK SEARCH, SEARCH, CUE and PLAY/PAUSE, at the foot of the transport column.
 
+use crate::app::ui::key_dims;
 use cdj3k_emu_panel::{mosi_frame, Btn, Lamp};
 use egui::{Color32, Pos2};
 
@@ -13,7 +14,7 @@ pub(super) const PERF_U_PLAY: f32 = 0.525;
 
 pub(super) const PERF_DOUBLE_CIRCLE_RING_R: f32 = 92.0;
 pub(super) const PERF_DOUBLE_CIRCLE_RING_STROKE: f32 = 4.0;
-pub(super) const PERF_DOUBLE_CIRCLE_BTN_R: f32 = 60.0;
+pub(super) const PERF_DOUBLE_CIRCLE_BTN_R: f32 = key_dims::SEARCH_R;
 pub(super) const PERF_DOUBLE_CIRCLE_BTN_INNER_STROKE: f32 = 8.0;
 pub(super) const PERF_DOUBLE_CIRCLE_BTN_OUTER_STROKE: f32 = 4.0;
 pub(super) const PERF_DOUBLE_CIRCLE_LABEL_FONT_SIZE: f32 = 34.0;
@@ -26,17 +27,17 @@ pub(super) const PERF_V_SEARCH_CTRLS: f32 = 0.735;
 pub(super) const PERF_V_CUE: f32 = 0.826;
 pub(super) const PERF_V_PLAY: f32 = 0.934;
 
-pub(super) const PERF_LARGE_BTN_RADIUS: f32 = 150.0;
+pub(super) const PERF_LARGE_BTN_RADIUS: f32 = key_dims::TRANSPORT_R;
 /// CUE and PLAY are the same physical buttons as the CDJ-3000's, and both
 /// canvases carry 0.1033 mm per reference unit, so their rim lamp is the same
 /// width on either slate.
-pub(super) const PERF_LARGE_BTN_STROKE_INNER: f32 = 20.0;
-pub(super) const PERF_LARGE_BTN_STROKE_GAP: f32 = 10.0;
-pub(super) const PERF_LARGE_BTN_STROKE_OUTER: f32 = 5.0;
+pub(super) const PERF_LARGE_BTN_STROKE_INNER: f32 = key_dims::TRANSPORT_INNER;
+pub(super) const PERF_LARGE_BTN_STROKE_GAP: f32 = key_dims::TRANSPORT_GAP;
+pub(super) const PERF_LARGE_BTN_STROKE_OUTER: f32 = key_dims::TRANSPORT_OUTER;
 
-pub(super) const PERF_CUE_FONT_SIZE: f32 = 40.0;
+pub(super) const PERF_CUE_FONT_SIZE: f32 = key_dims::CUE_FONT;
 
-pub(super) const PERF_PLAY_FONT_SIZE: f32 = 38.0;
+pub(super) const PERF_PLAY_FONT_SIZE: f32 = key_dims::PLAY_FONT;
 
 /// Draws the TRACK SEARCH and SEARCH buttons, two pairs of circle buttons.
 pub(super) fn draw_search(app: &mut CdjApp, ui: &mut egui::Ui, layout: &UiScale) {

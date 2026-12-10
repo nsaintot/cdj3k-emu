@@ -27,7 +27,6 @@ use std::time::{Duration, Instant};
 
 use egui::Color32;
 
-use cdj3k_emu_panel::miso_frame::{self};
 use cdj3k_emu_panel::Model;
 use cdj3k_emu_platform::menu_state;
 use cdj3k_emu_streams::ctrl_stream::{CtrlStream, LedState};
@@ -64,55 +63,16 @@ const PUFFIN_SERVER_ADDR: &str = "127.0.0.1:8585";
 pub struct CdjApp {
     /// The model whose slate is drawn. It selects the layout and the control set.
     model: Model,
+    /// The deck whose jog wheel, tempo fader and shape caches are in
+    /// [`Self::inputs`], and whose buttons and lamps the slate resolves. It is
+    /// 0 except while [`Self::with_deck`] runs for the second deck of a
+    /// two-deck unit such as the XDJ-AZ.
+    deck: usize,
+    /// The active deck's jog wheel, tempo fader and shape caches.
+    inputs: DeckInputs,
+    /// The other deck's jog wheel, tempo fader and shape caches.
+    other_deck: DeckInputs,
 
-    jog_pos: u16,
-    /// The encoding is inverted: `0xffff` is stopped and `0x0000` is maximum
-    /// speed.
-    jog_vel: u16,
-    jog_touch: u8,
-    /// The drawn rotation of the platter, in radians. It is not wrapped;
-    /// rendering applies `.rem_euclid(TAU)`.
-    jog_angle: f32,
-    /// Fractional jog ticks not yet sent to the device.
-    jog_accum: f32,
-    /// The last `jog_angle` fed into the tick accumulator. The encoder uses the
-    /// actual angle deltas, so slow drags register.
-    jog_angle_last_encoded: f32,
-    /// Platter travel in turns, accumulated from the same angle deltas.
-    jog_revs: f64,
-    /// The platter's turns per second over the last tick, from its angle.
-    jog_rps: f32,
-    /// Tick accumulator for trackpad haptic feedback. It is separate from
-    /// `jog_accum` because a haptic detent is far coarser than a device tick
-    /// (3240 per turn).
-    jog_haptic_accum: f32,
-    /// The platter's angular velocity in rad/s. It decays toward 0 while the
-    /// platter is not dragged.
-    jog_omega: f32,
-    /// While the user drags, the last pointer angle around the wheel center, in
-    /// radians with the atan2 convention. `None` when idle.
-    jog_drag_prev_angle: Option<f32>,
-    /// The press position that anchors a slingshot drag (Ctrl held at drag
-    /// start). It is `Some` for the whole slingshot drag; on release, the pull
-    /// vector from the anchor to the pointer is projected onto the tangent at
-    /// the anchor and applied as an impulse on `jog_omega`. It is `None` for a
-    /// normal, rotational drag.
-    jog_slingshot_anchor: Option<egui::Pos2>,
-    /// `true` when the current drag started in the grip band (nudge mode, no
-    /// touch flag), `false` when it started on the center platter (scratch
-    /// mode, touch flag set).
-    jog_grip_drag: bool,
-    /// Seconds left on the touch pulse after a slingshot release. While it is
-    /// above zero, `tick_jog` keeps the touch flag set so the firmware sees the
-    /// flick over several MISO polls. [`Self::jog_apply_impulse`] sets it when
-    /// the anchor is in the scratch zone, and each tick subtracts `dt`. A
-    /// slingshot from the grip zone (a bend) does not set it.
-    jog_release_touch_pulse_remaining_sec: f32,
-    /// Seconds left on the scroll hold. While it is above zero, the scroll's jog
-    /// mode stays active.
-    jog_scroll_hold_sec: f32,
-    /// Whether `jog_touch` currently reports a touch.
-    jog_touch_active: bool,
     /// JOG ADJUST rotary value in [0, 1]: `0` is LIGHT (long coast) and `1` is
     /// HEAVY (quick brake).
     jog_adjust: f32,
@@ -120,9 +80,6 @@ pub struct CdjApp {
     main_screen_popped: bool,
     debug_screen_popped: bool,
     rotary: u16,
-    /// The fader travel, in `0.0..=1.0`. Each player's encoder maps it to its
-    /// own slider value; the CDJ-3000 uses `cdj3k::tempo_raw`.
-    tempo: f32,
     vinyl_speed: u8,
     direction: cdj3k_emu_panel::Direction,
 
@@ -195,13 +152,6 @@ pub struct CdjApp {
     bloom_keeps: Vec<bloom::BloomKeep>,
     status: String,
 
-    /// The cached static jog wheel geometry: the outer rings, the inner disk and
-    /// the knob. It is rebuilt only when the window scale or `jog_adjust`
-    /// changes.
-    jog_static_cache: Option<ui::draw_cache::JogStaticCache>,
-
-    caches: ui::draw_cache::ShapeCaches,
-
     fps_smooth: f32,
     /// The state that keeps the window at the chassis aspect ratio from one
     /// frame to the next.
@@ -211,7 +161,7 @@ pub struct CdjApp {
     frame_shape_count: u64,
     /// The last MISO frame sent to the device. The debug view shows its first
     /// 32 bytes.
-    last_miso: [u8; miso_frame::MISO_SIZE],
+    last_miso: Vec<u8>,
     debug: DebugView,
 
     /// When QEMU was last seen transitioning to running. The boot overlay
@@ -232,6 +182,120 @@ pub struct CdjApp {
     /// Set when QEMU exits, so the next paint clears the main and jog GL
     /// textures. Otherwise the popouts would keep showing the last frame.
     lcd_textures_need_blank: bool,
+}
+
+/// One deck's jog wheel and tempo fader, and the shape caches its section
+/// draws through. [`CdjApp`] keeps the active deck's in [`CdjApp::inputs`]
+/// and the other deck's in [`CdjApp::other_deck`]; [`CdjApp::with_deck`]
+/// exchanges them.
+struct DeckInputs {
+    jog_pos: u16,
+    /// The encoding is inverted: `0xffff` is stopped and `0x0000` is maximum
+    /// speed.
+    jog_vel: u16,
+    jog_touch: u8,
+    /// The drawn rotation of the platter, in radians. It is not wrapped;
+    /// rendering applies `.rem_euclid(TAU)`.
+    jog_angle: f32,
+    /// Fractional jog ticks not yet sent to the device.
+    jog_accum: f32,
+    /// The last `jog_angle` fed into the tick accumulator. The encoder uses the
+    /// actual angle deltas, so slow drags register.
+    jog_angle_last_encoded: f32,
+    /// Platter travel in turns, accumulated from the same angle deltas.
+    jog_revs: f64,
+    /// The platter's turns per second over the last tick, from its angle.
+    jog_rps: f32,
+    /// Tick accumulator for trackpad haptic feedback. It is separate from
+    /// `jog_accum` because a haptic detent is far coarser than a device tick
+    /// (3240 per turn).
+    jog_haptic_accum: f32,
+    /// The platter's angular velocity in rad/s. It decays toward 0 while the
+    /// platter is not dragged.
+    jog_omega: f32,
+    /// While the user drags, the last pointer angle around the wheel center, in
+    /// radians with the atan2 convention. `None` when idle.
+    jog_drag_prev_angle: Option<f32>,
+    /// The press position that anchors a slingshot drag (Ctrl held at drag
+    /// start). It is `Some` for the whole slingshot drag; on release, the pull
+    /// vector from the anchor to the pointer is projected onto the tangent at
+    /// the anchor and applied as an impulse on `jog_omega`. It is `None` for a
+    /// normal, rotational drag.
+    jog_slingshot_anchor: Option<egui::Pos2>,
+    /// `true` when the current drag started in the grip band (nudge mode, no
+    /// touch flag), `false` when it started on the center platter (scratch
+    /// mode, touch flag set).
+    jog_grip_drag: bool,
+    /// Seconds left on the touch pulse after a slingshot release. While it is
+    /// above zero, `tick_jog` keeps the touch flag set so the firmware sees the
+    /// flick over several MISO polls. [`CdjApp::jog_apply_impulse`] sets it when
+    /// the anchor is in the scratch zone, and each tick subtracts `dt`. A
+    /// slingshot from the grip zone (a bend) does not set it.
+    jog_release_touch_pulse_remaining_sec: f32,
+    /// Seconds left on the scroll hold. While it is above zero, the scroll's jog
+    /// mode stays active.
+    jog_scroll_hold_sec: f32,
+    /// Whether `jog_touch` currently reports a touch.
+    jog_touch_active: bool,
+    /// The fader travel, in `0.0..=1.0`. Each player's encoder maps it to its
+    /// own slider value; the CDJ-3000 uses `cdj3k::tempo_raw`.
+    tempo: f32,
+    /// The cached static jog wheel geometry: the outer rings, the inner disk and
+    /// the knob. It is rebuilt only when the window scale or `jog_adjust`
+    /// changes.
+    jog_static_cache: Option<ui::draw_cache::JogStaticCache>,
+
+    caches: ui::draw_cache::ShapeCaches,
+}
+
+impl Default for DeckInputs {
+    /// A deck at rest: the platter still and the fader at its centre detent.
+    fn default() -> Self {
+        Self {
+            jog_pos: 0,
+            jog_vel: JOG_VEL_INIT,
+            jog_touch: 0x00,
+            jog_angle: 0.0,
+            jog_accum: 0.0,
+            jog_angle_last_encoded: 0.0,
+            jog_revs: 0.0,
+            jog_rps: 0.0,
+            jog_haptic_accum: 0.0,
+            jog_omega: 0.0,
+            jog_drag_prev_angle: None,
+            jog_slingshot_anchor: None,
+            jog_grip_drag: false,
+            jog_release_touch_pulse_remaining_sec: 0.0,
+            jog_scroll_hold_sec: 0.0,
+            jog_touch_active: false,
+            tempo: TEMPO_INIT,
+            jog_static_cache: None,
+            caches: Default::default(),
+        }
+    }
+}
+
+impl CdjApp {
+    /// Runs `f` with deck `deck` active: its jog wheel, tempo fader and shape
+    /// caches are in the fields that the shared jog, fader and button code
+    /// use, and the slate's buttons and lamps resolve for it. A unit has at
+    /// most two decks, 0 and 1.
+    pub(super) fn with_deck<R>(&mut self, deck: usize, f: impl FnOnce(&mut Self) -> R) -> R {
+        debug_assert!(deck < 2, "a unit has two decks at most, not deck {deck}");
+        if deck == self.deck {
+            return f(self);
+        }
+        self.swap_decks();
+        let out = f(self);
+        self.swap_decks();
+        out
+    }
+
+    /// Exchanges the active deck's inputs with the other deck's.
+    fn swap_decks(&mut self) {
+        std::mem::swap(&mut self.inputs, &mut self.other_deck);
+        self.deck = 1 - self.deck;
+    }
 }
 
 /// The main and jog LCDs' GL textures, owned here rather than by egui's
@@ -324,30 +388,16 @@ impl CdjApp {
         let repaint_gate = RepaintGate::new(egui_ctx.clone(), MIN_FRAME_INTERVAL);
         // `--no-spawn` shows no shade, so it starts transparent instead of opaque.
         let ui_only = menu_state::lock().ui_only;
-        Self {
+        let mut app = Self {
             model,
-            jog_pos: 0,
-            jog_vel: JOG_VEL_INIT,
-            jog_touch: 0x00,
-            jog_angle: 0.0,
-            jog_accum: 0.0,
-            jog_angle_last_encoded: 0.0,
-            jog_revs: 0.0,
-            jog_rps: 0.0,
-            jog_haptic_accum: 0.0,
-            jog_omega: 0.0,
-            jog_drag_prev_angle: None,
-            jog_slingshot_anchor: None,
-            jog_grip_drag: false,
-            jog_release_touch_pulse_remaining_sec: 0.0,
-            jog_scroll_hold_sec: 0.0,
-            jog_touch_active: false,
+            deck: 0,
+            inputs: DeckInputs::default(),
+            other_deck: DeckInputs::default(),
             jog_adjust: panel.jog_adjust,
             jog_screen_popped: false,
             main_screen_popped: false,
             debug_screen_popped: false,
             rotary: ROTARY_NEUTRAL,
-            tempo: TEMPO_INIT,
             vinyl_speed: panel.vinyl_speed,
             direction: cdj3k_emu_panel::Direction::Forward,
             jog_ticked_at: Instant::now(),
@@ -381,12 +431,10 @@ impl CdjApp {
             bloom_excludes: Vec::new(),
             bloom_keeps: Vec::new(),
             status: "Starting...".to_owned(),
-            jog_static_cache: None,
-            caches: Default::default(),
             fps_smooth: 60.0,
             resize: Default::default(),
             frame_shape_count: 0,
-            last_miso: [0u8; miso_frame::MISO_SIZE],
+            last_miso: Vec::new(),
             debug: Default::default(),
             qemu_running_since: None,
             qemu_was_running: false,
@@ -394,7 +442,9 @@ impl CdjApp {
             broken: false,
             lcds_blanked: !ui_only,
             lcd_textures_need_blank: false,
-        }
+        };
+        app.apply_model(model);
+        app
     }
 
     pub fn model(&self) -> Model {
@@ -415,13 +465,24 @@ impl CdjApp {
         // Frame bits and LEDs are positions in the previous model's frames.
         self.cleared_bits.clear();
         self.api = Default::default();
-        self.last_miso = [0u8; miso_frame::MISO_SIZE];
-        self.led_state = LedState::default();
-        self.jog_static_cache = None;
-        self.caches = Default::default();
+        self.last_miso.clear();
+        self.apply_model(model);
+        for deck in [&mut self.inputs, &mut self.other_deck] {
+            deck.jog_static_cache = None;
+            deck.caches = Default::default();
+        }
         // The window changes shape for the new canvas, so the aspect snap
         // starts again.
         self.resize = Default::default();
+    }
+
+    /// Sets up what depends on the model's frames: the LED frame's length and
+    /// the control stream's MOSI length.
+    fn apply_model(&mut self, model: Model) {
+        self.led_state = LedState {
+            frame: vec![0u8; model.mosi_len()],
+        };
+        self.ctrl_stream.set_mosi_len(model.mosi_len());
     }
 
     /// Called when the panel is hidden and the picker is shown. Releases any

@@ -83,8 +83,8 @@ const PADS_MID_Y: f32 =
 
 /// The browse pod's bezel ring: the knob, the gap around it, then the bezel.
 const POD_RING_R: f32 = draw_vinyl_speed::VINYL_SPEED_KNOB_RADIUS_REF
-    + draw_right::nav_rotary::NAV_BEZEL_INNER_GAP_REF
-    + draw_right::nav_rotary::NAV_BEZEL_WIDTH_REF;
+    + crate::app::ui::nav_pod::BEZEL_GAP
+    + crate::app::ui::nav_pod::BEZEL_WIDTH;
 
 /// The browse pod's centre, where the modes column puts it.
 const POD_X: f32 = layout::MODES_REF_LEFT + layout::NAV_POD_U * layout::MODES_REF_SIZE_W;

@@ -64,9 +64,13 @@ fn draw_panel(app: &mut CdjApp, ui: &mut egui::Ui) {
     parts.t = t * t * (3.0 - 2.0 * t);
     app.tilt_progress = parts.t;
 
-    app.frame_shape_count += app.caches.chassis_bg.paint(&p, &layout, ppp, |list| {
-        draw_chassis::collect_chassis(list, &layout);
-    });
+    app.frame_shape_count += app
+        .inputs
+        .caches
+        .chassis_bg
+        .paint(&p, &layout, ppp, |list| {
+            draw_chassis::collect_chassis(list, &layout);
+        });
     draw_sections(app, ui, &p, &layout, &mut parts);
 
     debug_align_squares(&p, &layout, REF_W, REF_H);
@@ -120,7 +124,7 @@ fn draw_sections(
         puffin::profile_scope!("draw_top");
         let ctx = ui.ctx().clone();
         let ppp = ctx.pixels_per_point();
-        app.frame_shape_count += app.caches.top_statics.paint(p, layout, ppp, |list| {
+        app.frame_shape_count += app.inputs.caches.top_statics.paint(p, layout, ppp, |list| {
             draw_top::collect_top_statics(list, &ctx, layout);
             draw_knobs::collect_knob_statics(list, &ctx, layout);
             draw_tempo::collect_tempo_statics(list, &ctx, layout);
@@ -161,10 +165,10 @@ fn draw_sections(
         puffin::profile_scope!("draw_tempo");
         let from = parts.mark(ui);
         draw_tempo::draw_tempo(app, ui, p, layout, parts.t);
-        parts.add(ui, from, || draw_tempo::raised_flange(app.tempo));
+        parts.add(ui, from, || draw_tempo::raised_flange(app.inputs.tempo));
         let from = parts.mark(ui);
         draw_tempo::draw_tempo_ridge(app, p, layout);
-        parts.add(ui, from, || draw_tempo::raised_ridge(app.tempo));
+        parts.add(ui, from, || draw_tempo::raised_ridge(app.inputs.tempo));
     }
 }
 

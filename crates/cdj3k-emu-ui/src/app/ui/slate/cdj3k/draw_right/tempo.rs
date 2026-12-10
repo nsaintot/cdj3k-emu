@@ -1,7 +1,7 @@
 //! TEMPO range, MASTER TEMPO, the tempo slider and TEMPO RESET.
 
 use cdj3k_emu_panel::{Btn, Lamp};
-use egui::{Pos2, Rect, Sense, Stroke, Vec2};
+use egui::{Pos2, Rect, Stroke, Vec2};
 
 use super::{CdjApp, UiScale, MODES_COL_REF};
 use crate::app::ui::{
@@ -75,9 +75,6 @@ pub(super) const TEMPO_TRACK_BAR_GAP: f32 = 12.0;
 /// The track bars' inset from the backdrop's top and bottom, in reference
 /// units.
 pub(super) const TEMPO_TRACK_BAR_INSET: f32 = 110.0;
-
-/// A dragged value within this distance of 0.5 snaps to 0.5.
-pub(super) const TEMPO_CENTER_SNAP_ZONE: f32 = 0.02;
 
 /// Knob dimensions in reference units.
 pub(super) const TEMPO_KNOB_H: f32 = 200.0;
@@ -217,8 +214,8 @@ pub(super) fn draw_tempo_slider(
     layout: &UiScale,
 ) {
     let (slider, backdrop) = tempo_slider_rects(layout);
-    paint_tempo_knob(p, layout, slider, app.tempo);
-    tempo_drag(app, ui, slider, backdrop);
+    paint_tempo_knob(p, layout, slider, app.inputs.tempo);
+    app.drag_tempo(ui, backdrop, slider.top(), slider.height());
     draw_tempo_reset(app, ui, p, layout, slider);
 }
 
@@ -259,27 +256,6 @@ fn paint_tempo_knob(p: &egui::Painter, layout: &UiScale, slider: Rect, tempo: f3
         ],
         Stroke::new(layout.sc(TEMPO_KNOB_LINE_STROKE), COL_WHITE),
     );
-}
-
-/// Handles dragging. The backdrop is the hit area, and the tempo maps to the
-/// range of the slider content.
-fn tempo_drag(app: &mut CdjApp, ui: &mut egui::Ui, slider: Rect, backdrop: Rect) {
-    let drag = ui.interact(backdrop, ui.id().with("tempo_slider"), Sense::drag());
-    if drag.dragged() {
-        if let Some(ptr) = drag.interact_pointer_pos() {
-            let t = ((ptr.y - slider.top()) / slider.height()).clamp(0.0, 1.0);
-            let t = if (t - 0.5).abs() < TEMPO_CENTER_SNAP_ZONE {
-                0.5
-            } else {
-                t
-            };
-            let prev = app.tempo;
-            app.tempo = t;
-            if (app.tempo - prev).abs() > 1e-4 {
-                app.inject_tempo();
-            }
-        }
-    }
 }
 
 /// Draws the TEMPO RESET button, level with the "0" tick at the center of the
