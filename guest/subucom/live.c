@@ -8,12 +8,13 @@
  *
  * MOSI mode (-mosi) reads /dev/subucom_ctrl and shows the 64-byte LED frames
  *   that EP122 writes at about 100 Hz, with the bitfield and the pad RGB
- *   sections decoded.
+ *   sections decoded. On the XDJ-AZ the ctrl frame is 608 bytes (four SPI
+ *   buses) and is shown as hex only.
  *
  * Flags:
  *   -1               Print one frame as plain hex, without ANSI codes, and exit.
  *   -mosi            Switch to MOSI (LED) mode.
- *   -filter <list>   Show only these byte indices (0-63, comma-separated) in
+ *   -filter <list>   Show only these byte indices (comma-separated) in
  *                    the hex grid and in the -1 and -list output.
  *   -list            Print each frame to stdout as one line of plain hex,
  *                    without ANSI codes or cursor moves; combine it with -1
@@ -33,7 +34,10 @@
 #include <signal.h>
 #include <ctype.h>
 
+#include "../modules/subucom_virt/xdjaz_frame.h"
+
 #define PKT_SIZE     64
+#define MAX_PKT      XDJAZ_FRAME_LEN
 #define MAX_FILTER   64
 #define MISO_DEV        "/dev/subucom_spi1.0"
 #define MISO_DEV_1500X  "/dev/subucom_spi3.0"
@@ -45,6 +49,9 @@ static int g_fd = -1;
 static int g_filter_count = 0;
 static int g_filter_idx[MAX_FILTER];
 static int g_list_mode = 0;
+/* The frame size of the device being read: PKT_SIZE, or XDJAZ_FRAME_LEN for
+ * the XDJ-AZ ctrl device. */
+static int g_pkt = PKT_SIZE;
 
 static int icmp(const void *a, const void *b) {
     int x = *(const int *)a, y = *(const int *)b;
@@ -68,9 +75,9 @@ static void parse_filter_list(const char *s) {
             fprintf(stderr, "-filter: invalid index near \"%s\"\n", p);
             exit(1);
         }
-        if (v < 0 || v >= PKT_SIZE) {
+        if (v < 0 || v >= g_pkt) {
             fprintf(stderr, "-filter: index %ld is outside the range 0-%d\n",
-                    v, PKT_SIZE - 1);
+                    v, g_pkt - 1);
             exit(1);
         }
         g_filter_idx[g_filter_count++] = (int)v;
@@ -101,7 +108,7 @@ static void print_bytes_plain_line(const uint8_t *buf) {
             printf("%02x", buf[g_filter_idx[j]]);
         }
     } else {
-        for (int i = 0; i < PKT_SIZE; i++) {
+        for (int i = 0; i < g_pkt; i++) {
             if (i) putchar(' ');
             printf("%02x", buf[i]);
         }
@@ -145,7 +152,7 @@ static void render_hex_grid_filtered(const uint8_t *curr, const uint8_t *prev,
         }
         line++;
     }
-    for (; line < PKT_SIZE / 16; line++) {
+    for (; line < g_pkt / 16; line++) {
         fprintf(stdout, "\033[%d;1H\033[K", data_row_offset + line);
     }
 }
@@ -155,7 +162,7 @@ static void render_hex_grid(const uint8_t *curr, const uint8_t *prev, int data_r
         render_hex_grid_filtered(curr, prev, data_row_offset);
         return;
     }
-    for (int row = 0; row < PKT_SIZE / 16; row++) {
+    for (int row = 0; row < g_pkt / 16; row++) {
         fprintf(stdout, "\033[%d;1H", data_row_offset + row);
         fprintf(stdout, "b%02d  ", row * 16);
         for (int col = 0; col < 16; col++) {
@@ -169,25 +176,25 @@ static void render_hex_grid(const uint8_t *curr, const uint8_t *prev, int data_r
 
 static void run_miso(int fd, int one_shot, int refresh_us) {
     if (one_shot) {
-        uint8_t buf[PKT_SIZE];
+        uint8_t buf[MAX_PKT];
         int attempts = 0, nonzero = 0;
         do {
-            ssize_t n = read(fd, buf, PKT_SIZE);
-            if (n != PKT_SIZE) { perror("read"); exit(1); }
-            for (int i = 0; i < PKT_SIZE; i++) if (buf[i]) { nonzero = 1; break; }
+            ssize_t n = read(fd, buf, g_pkt);
+            if (n != g_pkt) { perror("read"); exit(1); }
+            for (int i = 0; i < g_pkt; i++) if (buf[i]) { nonzero = 1; break; }
             if (!nonzero) usleep(5000);
         } while (!nonzero && ++attempts < 100);
         if (g_filter_count > 0) {
             print_bytes_plain_line(buf);
             return;
         }
-        for (int i = 0; i < PKT_SIZE; i++)
+        for (int i = 0; i < g_pkt; i++)
             printf("%02x%c", buf[i], (i % 16 == 15) ? '\n' : ' ');
         return;
     }
 
-    uint8_t prev[PKT_SIZE], curr[PKT_SIZE];
-    memset(prev, 0, PKT_SIZE);
+    uint8_t prev[MAX_PKT], curr[MAX_PKT];
+    memset(prev, 0, g_pkt);
 
     fprintf(stdout, "\033[?25l\033[2J\033[H");
     fprintf(stdout, "subucom_live - CDJ-3000 MISO 64 bytes  (Ctrl-C to quit)\n");
@@ -202,31 +209,31 @@ static void run_miso(int fd, int one_shot, int refresh_us) {
     const int DATA_ROW_OFFSET = 6;
 
     for (;;) {
-        ssize_t n = read(fd, curr, PKT_SIZE);
-        if (n != PKT_SIZE) { usleep(refresh_us / 4); continue; }
+        ssize_t n = read(fd, curr, g_pkt);
+        if (n != g_pkt) { usleep(refresh_us / 4); continue; }
 
         render_hex_grid(curr, prev, DATA_ROW_OFFSET);
 
-        fprintf(stdout, "\033[%d;1H", DATA_ROW_OFFSET + (PKT_SIZE / 16) + 1);
+        fprintf(stdout, "\033[%d;1H", DATA_ROW_OFFSET + (g_pkt / 16) + 1);
         struct timeval tv; gettimeofday(&tv, NULL);
         fprintf(stdout, "\033[K[%.3f]", tv.tv_sec + tv.tv_usec / 1e6);
 
         fflush(stdout);
-        memcpy(prev, curr, PKT_SIZE);
+        memcpy(prev, curr, g_pkt);
         usleep(refresh_us);
     }
 }
 
 /* Print one line of space-separated hex per frame, without ANSI codes. */
 static void run_miso_list(int fd, int one_shot, int refresh_us) {
-    uint8_t buf[PKT_SIZE];
+    uint8_t buf[MAX_PKT];
 
     if (one_shot) {
         int attempts = 0, nonzero = 0;
         do {
-            ssize_t n = read(fd, buf, PKT_SIZE);
-            if (n != PKT_SIZE) { perror("read"); exit(1); }
-            for (int i = 0; i < PKT_SIZE; i++) if (buf[i]) { nonzero = 1; break; }
+            ssize_t n = read(fd, buf, g_pkt);
+            if (n != g_pkt) { perror("read"); exit(1); }
+            for (int i = 0; i < g_pkt; i++) if (buf[i]) { nonzero = 1; break; }
             if (!nonzero) usleep(5000);
         } while (!nonzero && ++attempts < 100);
         print_bytes_plain_line(buf);
@@ -234,8 +241,8 @@ static void run_miso_list(int fd, int one_shot, int refresh_us) {
     }
 
     for (;;) {
-        ssize_t n = read(fd, buf, PKT_SIZE);
-        if (n != PKT_SIZE) { usleep(refresh_us / 4); continue; }
+        ssize_t n = read(fd, buf, g_pkt);
+        if (n != g_pkt) { usleep(refresh_us / 4); continue; }
         print_bytes_plain_line(buf);
         fflush(stdout);
         usleep(refresh_us);
@@ -329,23 +336,23 @@ static void render_led_decoded(const uint8_t *f, const uint8_t *prev,
 
 static void run_mosi(int fd, int one_shot) {
     if (one_shot) {
-        uint8_t buf[PKT_SIZE];
-        ssize_t n = read(fd, buf, PKT_SIZE);
-        if (n != PKT_SIZE) { perror("read"); exit(1); }
+        uint8_t buf[MAX_PKT];
+        ssize_t n = read(fd, buf, g_pkt);
+        if (n != g_pkt) { perror("read"); exit(1); }
         if (g_filter_count > 0) {
             print_bytes_plain_line(buf);
             return;
         }
-        for (int i = 0; i < PKT_SIZE; i++)
+        for (int i = 0; i < g_pkt; i++)
             printf("%02x%c", buf[i], (i % 16 == 15) ? '\n' : ' ');
         return;
     }
 
-    uint8_t prev[PKT_SIZE], curr[PKT_SIZE];
-    memset(prev, 0, PKT_SIZE);
+    uint8_t prev[MAX_PKT], curr[MAX_PKT];
+    memset(prev, 0, g_pkt);
 
     fprintf(stdout, "\033[?25l\033[2J\033[H");
-    fprintf(stdout, "subucom_live - CDJ-3000 LED frame (MOSI 64 bytes)  (Ctrl-C to quit)\n");
+    fprintf(stdout, "subucom_live - LED frame (MOSI %d bytes)  (Ctrl-C to quit)\n", g_pkt);
     fprintf(stdout, "Changed bytes show as *XX\n\n");
     fprintf(stdout, "     ");
     for (int i = 0; i < 16; i++) fprintf(stdout, " %02x", i);
@@ -364,35 +371,37 @@ static void run_mosi(int fd, int one_shot) {
      *   line 10:  blank
      *   lines 11+:  decoded sections */
     const int DATA_ROW_OFFSET = 6;
-    const int DECODED_OFFSET  = DATA_ROW_OFFSET + (PKT_SIZE / 16) + 2;
+    const int DECODED_OFFSET  = DATA_ROW_OFFSET + (g_pkt / 16) + 2;
+    /* The decoder knows the 64-byte layout only. */
+    const int decode = g_filter_count == 0 && g_pkt == PKT_SIZE;
 
     for (;;) {
         /* ctrl_read blocks until a fresh LED frame is available */
-        ssize_t n = read(fd, curr, PKT_SIZE);
-        if (n != PKT_SIZE) { usleep(10000); continue; }
+        ssize_t n = read(fd, curr, g_pkt);
+        if (n != g_pkt) { usleep(10000); continue; }
 
         render_hex_grid(curr, prev, DATA_ROW_OFFSET);
-        if (g_filter_count == 0)
+        if (decode)
             render_led_decoded(curr, prev, DECODED_OFFSET);
 
-        if (g_filter_count == 0)
+        if (decode)
             fprintf(stdout, "\033[%d;1H\033[K", DECODED_OFFSET + 9);
         else
-            fprintf(stdout, "\033[%d;1H\033[K", DATA_ROW_OFFSET + (PKT_SIZE / 16) + 1);
+            fprintf(stdout, "\033[%d;1H\033[K", DATA_ROW_OFFSET + (g_pkt / 16) + 1);
         struct timeval tv; gettimeofday(&tv, NULL);
         fprintf(stdout, "[%.3f]", tv.tv_sec + tv.tv_usec / 1e6);
 
         fflush(stdout);
-        memcpy(prev, curr, PKT_SIZE);
+        memcpy(prev, curr, g_pkt);
     }
 }
 
 static void run_mosi_list(int fd, int one_shot) {
-    uint8_t buf[PKT_SIZE];
+    uint8_t buf[MAX_PKT];
 
     for (;;) {
-        ssize_t n = read(fd, buf, PKT_SIZE);
-        if (n != PKT_SIZE) { usleep(10000); continue; }
+        ssize_t n = read(fd, buf, g_pkt);
+        if (n != g_pkt) { usleep(10000); continue; }
         print_bytes_plain_line(buf);
         fflush(stdout);
         if (one_shot) return;
@@ -401,20 +410,20 @@ static void run_mosi_list(int fd, int one_shot) {
 
 /* ── main ────────────────────────────────────────────────────────────── */
 
-/* The sub-CPU device of the loaded model. */
-static const char *miso_dev(void) {
-    char model[16] = {0};
+/* The model subucom_virt was loaded with, such as "cdj3k" or "xdjaz". */
+static void read_model(char *model, size_t len) {
+    model[0] = '\0';
     FILE *f = fopen(MODEL_PARAM, "r");
     if (f) {
-        if (!fgets(model, sizeof(model), f)) model[0] = '\0';
+        if (!fgets(model, (int)len, f)) model[0] = '\0';
         fclose(f);
     }
-    return strncmp(model, "cdj1500x", 8) == 0 ? MISO_DEV_1500X : MISO_DEV;
 }
 
 int main(int argc, char **argv) {
     int one_shot = 0, mosi_mode = 0;
     int miso_hz = DEFAULT_MISO_HZ;
+    const char *filter = NULL;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-1") == 0) {
@@ -430,7 +439,7 @@ int main(int argc, char **argv) {
             continue;
         }
         if (strncmp(argv[i], "-filter=", 8) == 0) {
-            parse_filter_list(argv[i] + 8);
+            filter = argv[i] + 8;
             continue;
         }
         if (strcmp(argv[i], "-filter") == 0) {
@@ -438,7 +447,7 @@ int main(int argc, char **argv) {
                 fprintf(stderr, "-filter requires a comma-separated list\n");
                 return 1;
             }
-            parse_filter_list(argv[++i]);
+            filter = argv[++i];
             continue;
         }
         if (strcmp(argv[i], "-miso-freq") == 0) {
@@ -465,7 +474,19 @@ int main(int argc, char **argv) {
     signal(SIGINT,  cleanup);
     signal(SIGTERM, cleanup);
 
-    const char *dev = mosi_mode ? MOSI_DEV : miso_dev();
+    char model[16];
+    read_model(model, sizeof(model));
+    const char *dev = MISO_DEV;
+    if (mosi_mode) {
+        dev = MOSI_DEV;
+        if (strncmp(model, "xdjaz", 5) == 0)
+            g_pkt = XDJAZ_FRAME_LEN;
+    } else if (strncmp(model, "cdj1500x", 8) == 0) {
+        dev = MISO_DEV_1500X;
+    }
+    if (filter)
+        parse_filter_list(filter);
+
     int fd = open(dev, O_RDWR);
     if (fd < 0) { perror(dev); return 1; }
     g_fd = fd;

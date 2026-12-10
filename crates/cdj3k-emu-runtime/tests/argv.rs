@@ -26,7 +26,12 @@ fn the_guest_topology_is_identical_on_every_host() {
 /// CDJ-1500X, 1 for the RK3399 decks.
 #[test]
 fn the_emmc_is_named_after_the_decks_own() {
-    for (model, n) in [(Model::Cdj3k, 1), (Model::Cdj3kx, 1), (Model::Cdj1500x, 0)] {
+    for (model, n) in [
+        (Model::Cdj3k, 1),
+        (Model::Cdj3kx, 1),
+        (Model::Cdj1500x, 0),
+        (Model::XdjAz, 1),
+    ] {
         let mut c = config();
         c.model = model;
         let a = c.build_argv().join(" ");

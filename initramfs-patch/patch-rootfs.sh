@@ -17,11 +17,11 @@
 #   PATCH_ASSETS_DIR - path to this directory, which holds the staged guest
 #                      binaries and modules in a bundle
 #   APP_UNIT         - the player application's systemd unit, detected from the
-#                      rootfs: EP122.service (CDJ-3000), EP145.service (CDJ-3000X)
-#                      or EP166.service (CDJ-1500X)
+#                      rootfs: EP122.service (CDJ-3000), EP145.service (CDJ-3000X),
+#                      EP166.service (CDJ-1500X) or EP147.service (XDJ-AZ)
 #   APP_NAME         - APP_UNIT without the .service suffix (the process name)
-#   APP_SLUG         - the slug the emulator names this player by: cdj3k, cdj3kx
-#                      or cdj1500x
+#   APP_SLUG         - the slug the emulator names this player by: cdj3k, cdj3kx,
+#                      cdj1500x or xdjaz
 
 set -euo pipefail
 
@@ -37,6 +37,7 @@ export APP_NAME="${APP_UNIT%.service}"
 case "$APP_UNIT" in
     EP145.service) export APP_SLUG="cdj3kx" ;;
     EP166.service) export APP_SLUG="cdj1500x" ;;
+    EP147.service) export APP_SLUG="xdjaz" ;;
     *)             export APP_SLUG="cdj3k" ;;
 esac
 

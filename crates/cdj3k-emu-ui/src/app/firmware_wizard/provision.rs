@@ -60,8 +60,8 @@ impl ProvisionStep {
 /// cannot.
 ///
 /// A `.UPD` is a bare LUKS container whose header names no product, so only
-/// its file name identifies the deck: a CDJ-3000 slot takes a `CDJ3K…`, a
-/// CDJ-3000X slot a `CDJ3000X…`, and any other name is refused.
+/// its file name identifies the deck: a CDJ-3000 slot takes a `CDJ3K…`, an
+/// XDJ-AZ slot an `XDJAZ…` or `EP147…`, and any other name is refused.
 pub(super) fn upd_name_objection(path: &str, model: Model, slot: u32) -> Option<String> {
     match Model::from_firmware_file_name(path) {
         Some(named) if named == model => None,

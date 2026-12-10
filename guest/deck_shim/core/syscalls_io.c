@@ -90,10 +90,26 @@ ssize_t read(int fd, void *buf, size_t count) {
     /* --- All other fds, including the subucom_virt.ko device, pass
      *   through. A sub-CPU frame also carries touch coordinates; on a model
      *   that reads a touch device, deck_touch_publish writes them as evdev
-     *   records to the touch stub. --- */
+     *   records to the touch stub, and clears the emulator's own fields
+     *   where the model's frame has them. When the touch words lie past the
+     *   bytes the app reads, as on the XDJ-AZ, the whole frame is read into
+     *   a local buffer and the app gets the start of it. --- */
+    if (deck_touch_publish && deck_touch_frame_len
+        && fd == __atomic_load_n(&g_subucom_fd, __ATOMIC_ACQUIRE)) {
+        size_t full = deck_touch_frame_len();
+        if (count < full && full <= DECK_TOUCH_FRAME_MAX) {
+            unsigned char frame[DECK_TOUCH_FRAME_MAX];
+            ssize_t got = sys_read(fd, frame, full);
+            if (got <= 0) return got;
+            deck_touch_publish(frame, (size_t)got);
+            size_t n = (size_t)got < count ? (size_t)got : count;
+            memcpy(buf, frame, n);
+            return (ssize_t)n;
+        }
+    }
     ssize_t r = sys_read(fd, buf, count);
     if (r > 0 && fd == __atomic_load_n(&g_subucom_fd, __ATOMIC_ACQUIRE)
         && deck_touch_publish)
-        deck_touch_publish((const unsigned char *)buf, (size_t)r);
+        deck_touch_publish((unsigned char *)buf, (size_t)r);
     return r;
 }

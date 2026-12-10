@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* ------------------------------------------------------------------ */
-/* CDJ-3000X and CDJ-1500X touch panel: sub-CPU frames to evdev      */
+/* CDJ-3000X, CDJ-1500X and XDJ-AZ touch panel: frames to evdev      */
 /* ------------------------------------------------------------------ */
 /*
  * The app reads its touch panel as a Goodix kernel input device and passes
@@ -36,9 +36,14 @@
  * contact is flagged in the top bit of the X word (cdj3k_emu_panel::TOUCH_DOWN).
  * On the CDJ-3000X the words start at byte 20 of the 64-byte frame. The
  * CDJ-1500X app reads 32 bytes and checks nothing after its CRC at bytes
- * 24-25, so there the words start at byte 26. */
+ * 24-25, so there the words start at byte 26. The XDJ-AZ carries them in the
+ * padding of its 152-byte erp bus frame (spi1.0), at byte 128, followed by
+ * the power flag. Its app reads the first 128 bytes, so the core reads the
+ * whole frame for it (deck_touch_frame_len); an app read that does reach
+ * the padding gets bytes 128 to 151 cleared. */
 #define FRAME_TOUCH_X_3KX    20
 #define FRAME_TOUCH_X_1500X  26
+#define FRAME_TOUCH_X_AZ     XDJAZ_PAYLOAD_LEN
 #define FRAME_TOUCH_DOWN 0x8000u
 
 /* struct input_event, aarch64 (16-byte timeval, then type/code/value). */
@@ -73,13 +78,17 @@ static inline int pipe_wr(uint64_t p) { return (int)(uint32_t)p; }
  * models that have one; the other apps never open the node. */
 static int touch_is_ours(void) {
     deck_model_t m = deck_model();
-    return m == DECK_MODEL_CDJ3KX || m == DECK_MODEL_CDJ1500X;
+    return m == DECK_MODEL_CDJ3KX || m == DECK_MODEL_CDJ1500X
+        || m == DECK_MODEL_XDJAZ;
 }
 
 /* Where the touch words start in the model's frame. */
 static size_t touch_offset(void) {
-    return deck_model() == DECK_MODEL_CDJ1500X ? FRAME_TOUCH_X_1500X
-                                               : FRAME_TOUCH_X_3KX;
+    switch (deck_model()) {
+    case DECK_MODEL_CDJ1500X: return FRAME_TOUCH_X_1500X;
+    case DECK_MODEL_XDJAZ:    return FRAME_TOUCH_X_AZ;
+    default:                  return FRAME_TOUCH_X_3KX;
+    }
 }
 
 static uint64_t touch_pipe(void) {
@@ -143,10 +152,9 @@ static void fill(struct touch_event *ev, uint16_t type, uint16_t code,
     ev->value = value;
 }
 
-void deck_touch_publish(const unsigned char *frame, size_t n) {
-    if (!touch_is_ours()) return;
-    size_t at = touch_offset();
-    if (n < at + 4) return;
+/* Write the contact in the touch words, X then Y, to the stub pipe when it
+ * differs from the last one published. */
+static void publish(const unsigned char *words) {
     uint64_t p = __atomic_load_n(&g_pipe, __ATOMIC_ACQUIRE);
     if (p == PIPE_NONE) return;
 
@@ -164,8 +172,8 @@ void deck_touch_publish(const unsigned char *frame, size_t n) {
      * next frame carries the full contact state again. */
     if (__atomic_exchange_n(&g_publishing, 1, __ATOMIC_ACQUIRE)) return;
 
-    unsigned rx = (unsigned)frame[at] | ((unsigned)frame[at + 1] << 8);
-    unsigned ry = (unsigned)frame[at + 2] | ((unsigned)frame[at + 3] << 8);
+    unsigned rx = (unsigned)words[0] | ((unsigned)words[1] << 8);
+    unsigned ry = (unsigned)words[2] | ((unsigned)words[3] << 8);
     int down = (rx & FRAME_TOUCH_DOWN) != 0;
     /* The host sends the model's own units, so the pair goes into the
      * records unchanged once the flag is cleared. */
@@ -201,4 +209,16 @@ void deck_touch_publish(const unsigned char *frame, size_t n) {
     DBG("touch %s x=%d y=%d\n", down ? "down" : "lift", x, y);
 out:
     __atomic_store_n(&g_publishing, 0, __ATOMIC_RELEASE);
+}
+
+void deck_touch_publish(unsigned char *frame, size_t n) {
+    if (!touch_is_ours()) return;
+    size_t at = touch_offset();
+    if (n >= at + 4) publish(frame + at);
+    if (deck_model() == DECK_MODEL_XDJAZ && n > XDJAZ_PAYLOAD_LEN)
+        memset(frame + XDJAZ_PAYLOAD_LEN, 0, n - XDJAZ_PAYLOAD_LEN);
+}
+
+size_t deck_touch_frame_len(void) {
+    return deck_model() == DECK_MODEL_XDJAZ ? XDJAZ_BUS_LEN : 0;
 }

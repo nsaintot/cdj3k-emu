@@ -10,6 +10,9 @@
  *     virtio-serial port to /dev/subucom_ctrl, and subucom_virt.ko delivers
  *     them to EP122 as MISO frames.
  *
+ * A frame is 64 bytes in both directions, or 608 on the XDJ-AZ (four SPI bus
+ * frames of 152 bytes).
+ *
  * guest/Makefile builds it as the static binary subucom_forwarder_aarch64.
  */
 
@@ -23,21 +26,27 @@
 #include <dirent.h>
 #include <pthread.h>
 
+#include "../modules/subucom_virt/xdjaz_frame.h"
+
 #define CTRL_PATH   "/dev/subucom_ctrl"
 #define PORT_NAME   "cdj3k.ctrl"
-#define FRAME_SIZE  64
+#define FRAME_SIZE     64
+#define FRAME_SIZE_MAX XDJAZ_FRAME_LEN
 
 /* The host's power flag is bit 7 of byte 12. A model whose frame uses byte 12
- * for panel data, the CDJ-1500X, carries the flag at byte 30, in the tail
- * after the CRC and the touch words, which the CRC does not cover. */
+ * for panel data carries the flag where the CRC does not cover it: the
+ * CDJ-1500X at byte 30, after its CRC and the touch words, and the XDJ-AZ at
+ * byte 132, in the padding of its first bus frame. */
 #define POWER_BYTE        12
 #define POWER_BYTE_1500X  30
+#define POWER_BYTE_AZ     132
 #define POWER_BIT         0x80U
 #define MODEL_PARAM       "/sys/module/subucom_virt/parameters/model"
 
 static int ctrl_rfd = -1;  /* O_RDONLY: reads MOSI (LED) frames */
 static int ctrl_wfd = -1;  /* O_WRONLY: writes MISO (control) frames */
 static int vport_fd = -1;  /* O_RDWR: the virtio-serial port */
+static size_t frame_size = FRAME_SIZE;  /* the loaded model's frame length */
 
 /* Find the /dev/vportNpM path for a virtio-serial port by name. */
 static int find_vport(char *out, size_t out_sz)
@@ -130,16 +139,16 @@ static ssize_t read_exact(int fd, uint8_t *buf, size_t n)
 static void *led_thread(void *arg)
 {
     (void)arg;
-    uint8_t frame[FRAME_SIZE];
+    uint8_t frame[FRAME_SIZE_MAX];
     for (;;) {
-        ssize_t r = read_exact(ctrl_rfd, frame, FRAME_SIZE);
+        ssize_t r = read_exact(ctrl_rfd, frame, frame_size);
         if (r <= 0) {
             fprintf(stderr, "[subucom_forwarder] Reading /dev/subucom_ctrl failed: %s\n",
                     r < 0 ? strerror(errno) : "EOF");
             exit(1);
         }
 
-        if (write(vport_fd, frame, FRAME_SIZE) < 0) {
+        if (write(vport_fd, frame, frame_size) < 0) {
             usleep(50000);
         }
     }
@@ -156,9 +165,9 @@ static void *poweroff_thread(void *arg)
     return NULL;
 }
 
-/* Return the byte that carries the power flag in the loaded model's host
- * frames. */
-static int power_byte(void)
+/* Set the frame length of the loaded model and return the byte that carries
+ * the power flag in its host frames. */
+static int load_model(void)
 {
     char model[16] = {0};
     FILE *f = fopen(MODEL_PARAM, "r");
@@ -166,6 +175,10 @@ static int power_byte(void)
         if (!fgets(model, sizeof(model), f))
             model[0] = '\0';
         fclose(f);
+    }
+    if (strncmp(model, "xdjaz", 5) == 0) {
+        frame_size = XDJAZ_FRAME_LEN;
+        return POWER_BYTE_AZ;
     }
     return strncmp(model, "cdj1500x", 8) == 0 ? POWER_BYTE_1500X : POWER_BYTE;
 }
@@ -183,9 +196,11 @@ int main(void)
     }
     vport_fd = open_vport(vport_path);
 
-    const int pb = power_byte();
-    fprintf(stderr, "[subucom_forwarder] Ready; forwarding between %s and %s (power flag at byte %d).\n",
-            vport_path, CTRL_PATH, pb);
+    const int pb = load_model();
+    fprintf(stderr,
+            "[subucom_forwarder] Ready; forwarding %zu-byte frames between %s and %s "
+            "(power flag at byte %d).\n",
+            frame_size, vport_path, CTRL_PATH, pb);
 
     pthread_t t;
     if (pthread_create(&t, NULL, led_thread, NULL) != 0) {
@@ -195,9 +210,9 @@ int main(void)
     pthread_detach(t);
 
 /* Copy control frames from the virtio-serial port to /dev/subucom_ctrl (host to guest). */
-    uint8_t frame[FRAME_SIZE];
+    uint8_t frame[FRAME_SIZE_MAX];
     for (;;) {
-        ssize_t r = read_exact(vport_fd, frame, FRAME_SIZE);
+        ssize_t r = read_exact(vport_fd, frame, frame_size);
         if (r == 0) {
             /* While no client is connected to ctrl.sock, host_connected is
              * false and a read returns 0 at once. Keep the port open: a
@@ -232,7 +247,7 @@ int main(void)
             pthread_detach(pt);
         }
 
-        if (write(ctrl_wfd, frame, FRAME_SIZE) < 0) {
+        if (write(ctrl_wfd, frame, frame_size) < 0) {
             fprintf(stderr, "[subucom_forwarder] Writing /dev/subucom_ctrl failed: %s; reopening it.\n",
                     strerror(errno));
             close(ctrl_wfd);
