@@ -14,6 +14,7 @@ mod deck_keys;
 mod draw_chassis;
 mod draw_deck;
 mod draw_mixer;
+pub(in crate::app) mod jog_display;
 mod keys;
 mod layout;
 mod legends;

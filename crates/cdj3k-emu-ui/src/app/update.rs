@@ -50,6 +50,9 @@ impl CdjApp {
 
         self.poll_menu_state();
         self.ingest_lcd_streams(frame);
+        if let Some(jog) = &mut self.xdjaz_jog {
+            jog.refresh(ctx);
+        }
         let disp_state = stream_state_label(
             self.display_stream.is_connected(),
             self.textures.main_id.is_some(),
@@ -136,6 +139,9 @@ impl CdjApp {
     pub(crate) fn on_ctrl_connect(&mut self) {
         let ctrl_ready = self.ctrl_stream.is_ready();
         if ctrl_ready && !self.ctrl_was_ready {
+            if let Some(jog) = &self.xdjaz_jog {
+                jog.clear();
+            }
             self.rotary = ROTARY_NEUTRAL;
             self.beat_loop = 0;
             self.inject(self.build_current_frame());

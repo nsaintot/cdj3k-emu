@@ -19,6 +19,9 @@ use cdj3k_emu_panel::mosi_frame::MOSI_SIZE;
 /// the connection.
 const RECONNECT_DELAY: Duration = Duration::from_secs(2);
 
+/// Code that sees every MOSI frame the guest sends, on the stream thread.
+pub type FrameObserver = Box<dyn FnMut(&[u8]) + Send>;
+
 #[derive(Clone)]
 pub struct LedState {
     pub frame: Vec<u8>,
@@ -62,6 +65,8 @@ pub struct CtrlStream {
     driven: Arc<AtomicBool>,
     /// The length of a MOSI frame; see [`Self::set_mosi_len`].
     mosi_len: Arc<AtomicUsize>,
+    /// See [`Self::set_frame_observer`].
+    observer: Arc<Mutex<Option<FrameObserver>>>,
 }
 
 impl CtrlStream {
@@ -76,6 +81,7 @@ impl CtrlStream {
         let latest_mosi = Arc::new(Mutex::new(vec![0u8; MOSI_SIZE]));
         let driven = Arc::new(AtomicBool::new(false));
         let mosi_len = Arc::new(AtomicUsize::new(MOSI_SIZE));
+        let observer: Arc<Mutex<Option<FrameObserver>>> = Arc::new(Mutex::new(None));
 
         let link = Link {
             state: Arc::clone(&state),
@@ -83,6 +89,7 @@ impl CtrlStream {
             latest_mosi: Arc::clone(&latest_mosi),
             driven: Arc::clone(&driven),
             mosi_len: Arc::clone(&mosi_len),
+            observer: Arc::clone(&observer),
             gate,
         };
         let path = sock_path.clone();
@@ -99,7 +106,16 @@ impl CtrlStream {
             latest_mosi,
             driven,
             mosi_len,
+            observer,
         }
+    }
+
+    /// Run `observer` on every MOSI frame from now on, including frames equal
+    /// to the one before; `None` stops it. A model whose guest sends messages
+    /// in pieces, such as the XDJ-AZ's jog displays, reads them here, since
+    /// [`Self::take_into`] gives only the latest frame.
+    pub fn set_frame_observer(&self, observer: Option<FrameObserver>) {
+        *lock(&self.observer) = observer;
     }
 
     /// Set the length of the MOSI frames the guest sends, which is the model's
@@ -176,6 +192,7 @@ struct Link {
     latest_mosi: Arc<Mutex<Vec<u8>>>,
     driven: Arc<AtomicBool>,
     mosi_len: Arc<AtomicUsize>,
+    observer: Arc<Mutex<Option<FrameObserver>>>,
     gate: crate::RepaintGate,
 }
 
@@ -223,6 +240,7 @@ fn read_loop(mut stream: UnixStream, link: &Link) {
         latest_mosi,
         driven,
         mosi_len,
+        observer,
         gate,
         ..
     } = link;
@@ -260,6 +278,9 @@ fn read_loop(mut stream: UnixStream, link: &Link) {
         frames += 1;
         // Update the live peek for every frame.
         lock(latest_mosi).clone_from(&buf);
+        if let Some(observe) = lock(observer).as_mut() {
+            observe(&buf);
+        }
         if buf.iter().any(|&b| b != 0) {
             driven.store(true, Ordering::Relaxed);
         }

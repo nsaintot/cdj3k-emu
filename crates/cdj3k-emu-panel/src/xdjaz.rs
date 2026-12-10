@@ -71,6 +71,8 @@
 //!
 //! USB 2's bits and the order of LOAD 3 and LOAD 4 are not confirmed.
 
+pub mod jog_display;
+
 use crate::button::Btn;
 use crate::cdj3k;
 use crate::frame::FrameBit;

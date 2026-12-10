@@ -34,6 +34,7 @@ use cdj3k_emu_streams::jog_stream::JogLcdStream;
 use cdj3k_emu_streams::main_stream::MainLcdStream;
 use cdj3k_emu_streams::RepaintGate;
 
+use ui::slate::xdjaz::jog_display::JogDisplays;
 use viewports::DebugViewportState;
 
 pub(crate) use lcd_touch::LcdTouchCapture;
@@ -140,6 +141,9 @@ pub struct CdjApp {
     /// The label fills of SLIP, VINYL, SYNC and MASTER, sampled from the
     /// corners of the last jog frame.
     jog_corner_label_colors: [Color32; 4],
+    /// The XDJ-AZ's jog displays, drawn from the deck program's messages;
+    /// `None` for the other models, whose jog LCD is [`Self::jog_stream`].
+    xdjaz_jog: Option<JogDisplays>,
 
     /// Latest LED state received from the guest (updated on each new frame).
     led_state: LedState,
@@ -426,6 +430,7 @@ impl CdjApp {
             ctrl_was_ready: false,
             jog_stream: JogLcdStream::new(&socket_dir, repaint_gate.clone()),
             jog_corner_label_colors: [ui::COL_BTN_TEXT; 4],
+            xdjaz_jog: None,
             led_state: LedState::default(),
             bloom: None,
             bloom_excludes: Vec::new(),
@@ -476,13 +481,21 @@ impl CdjApp {
         self.resize = Default::default();
     }
 
-    /// Sets up what depends on the model's frames: the LED frame's length and
-    /// the control stream's MOSI length.
+    /// Sets up what depends on the model's frames: the LED frame's length, the
+    /// control stream's MOSI length and the XDJ-AZ's jog displays.
     fn apply_model(&mut self, model: Model) {
+        // The old observer goes first, so it never sees a frame of the new
+        // length.
+        if let Some(jog) = self.xdjaz_jog.take() {
+            jog.detach(&self.ctrl_stream);
+        }
         self.led_state = LedState {
             frame: vec![0u8; model.mosi_len()],
         };
         self.ctrl_stream.set_mosi_len(model.mosi_len());
+        if model == Model::XdjAz {
+            self.xdjaz_jog = Some(JogDisplays::attach(&self.ctrl_stream));
+        }
     }
 
     /// Called when the panel is hidden and the picker is shown. Releases any

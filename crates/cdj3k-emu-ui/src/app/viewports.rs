@@ -11,6 +11,7 @@ use cdj3k_emu_streams::jog_stream::{JOG_FB_H, JOG_FB_W};
 use super::debug_view::{self, DebugTab};
 use super::lcd_touch::LcdTouchCapture;
 use super::ui::draw_lcd::capture_lcd_touch;
+use super::ui::slate::xdjaz::jog_display::JogDisplays;
 use super::CdjApp;
 use super::MIN_FRAME_INTERVAL;
 
@@ -58,21 +59,30 @@ impl CdjApp {
             return;
         }
         let tex_id = self.textures.jog_id;
+        // The XDJ-AZ has a display in each jog. The window shows both side by
+        // side, deck 1 on the left.
+        let both = self.xdjaz_jog.as_ref();
+        let screens = if both.is_some() { 2.0 } else { 1.0 };
+        let aspect = JOG_LCD_ASPECT * screens;
+        let [w, h] = JOG_LCD_INITIAL_SIZE;
+        let [min_w, min_h] = JOG_LCD_MIN_SIZE;
         let close = Arc::new(AtomicBool::new(false));
         let close_inner = close.clone();
         ctx.show_viewport_immediate(
             egui::ViewportId::from_hash_of("cdj_jog_screen"),
             egui::ViewportBuilder::default()
                 .with_title(format!("{} — Jog Screen", self.model.title()))
-                .with_inner_size(JOG_LCD_INITIAL_SIZE)
-                .with_min_inner_size(JOG_LCD_MIN_SIZE),
+                .with_inner_size([w * screens, h])
+                .with_min_inner_size([min_w * screens, min_h]),
             |root, _class| {
-                enforce_aspect_ratio(root, JOG_LCD_ASPECT);
+                enforce_aspect_ratio(root, aspect);
                 handle_close_request(root, &close_inner);
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE.fill(egui::Color32::BLACK))
                     .show(root, |ui| {
-                        if let Some(tex_id) = tex_id {
+                        if let Some(jog) = both {
+                            paint_jog_displays(ui, jog, aspect);
+                        } else if let Some(tex_id) = tex_id {
                             paint_aspect_fit_image(
                                 ui,
                                 tex_id,
@@ -237,16 +247,7 @@ fn paint_aspect_fit_image(
     aspect: f32,
     tint: egui::Color32,
 ) -> egui::Rect {
-    let avail = ui.available_size();
-    let (w, h) = if avail.x / avail.y > aspect {
-        (avail.y * aspect, avail.y)
-    } else {
-        (avail.x, avail.x / aspect)
-    };
-    let rect = egui::Rect::from_center_size(
-        ui.available_rect_before_wrap().center(),
-        egui::Vec2::new(w, h),
-    );
+    let rect = aspect_fit_rect(ui, aspect);
     ui.painter().image(
         tex_id,
         rect,
@@ -254,6 +255,38 @@ fn paint_aspect_fit_image(
         tint,
     );
     rect
+}
+
+/// The largest rect of `aspect` centred in the space left in `ui`.
+fn aspect_fit_rect(ui: &egui::Ui, aspect: f32) -> egui::Rect {
+    let avail = ui.available_size();
+    let (w, h) = if avail.x / avail.y > aspect {
+        (avail.y * aspect, avail.y)
+    } else {
+        (avail.x, avail.x / aspect)
+    };
+    egui::Rect::from_center_size(
+        ui.available_rect_before_wrap().center(),
+        egui::Vec2::new(w, h),
+    )
+}
+
+/// The XDJ-AZ's two jog displays side by side in a rect of `aspect`, each
+/// with its moving parts.
+fn paint_jog_displays(ui: &egui::Ui, jog: &JogDisplays, aspect: f32) {
+    let rect = aspect_fit_rect(ui, aspect);
+    let half = egui::Vec2::new(rect.width() / 2.0, rect.height());
+    let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::Pos2::new(1.0, 1.0));
+    let painter = ui.painter();
+    for deck in 0..2 {
+        let Some(tex_id) = jog.texture(deck) else {
+            continue;
+        };
+        let screen =
+            egui::Rect::from_min_size(rect.min + egui::vec2(half.x * deck as f32, 0.0), half);
+        painter.image(tex_id, screen, uv, egui::Color32::WHITE);
+        jog.paint_overlay(painter, deck, screen);
+    }
 }
 
 fn update_local_fps(vp_state: &Arc<Mutex<DebugViewportState>>) -> f32 {
