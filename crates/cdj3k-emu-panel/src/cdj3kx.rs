@@ -113,7 +113,7 @@ pub const SPEC: ModelSpec = ModelSpec {
     // Each LED part has its own gamma and white point, fitted so that each
     // colour setting matches the hue the CDJ-3000X's screen shows.
     leds: LedProfiles {
-        pad: CDJ3000X_SLOT,
+        pad: CDJ3000X_PAD,
         slot: CDJ3000X_SLOT,
         ring: LedProfile {
             dies: PRIMARY_DIES,
@@ -138,8 +138,15 @@ pub const SPEC: ModelSpec = ModelSpec {
     },
 };
 
-/// The media slots' LEDs. The pads and the CUE rim use the same profile,
-/// which is not measured for them.
+/// The hot cue pads: the CDJ-3000's pad part, with the white the CDJ-3000X
+/// idles its pads in, `09 09 0c`, at full drive.
+const CDJ3000X_PAD: LedProfile = LedProfile {
+    white: [0xbf, 0xbf, 0xff],
+    ..cdj3k::PAD_LED
+};
+
+/// The media slots' LEDs. The CUE rim uses the same profile, which is not
+/// measured for it.
 const CDJ3000X_SLOT: LedProfile = LedProfile {
     dies: PRIMARY_DIES,
     gamma: 0.805,

@@ -145,13 +145,28 @@ pub const TEAL_GREEN_DIES: [[f32; 3]; 3] = [
 
 /// A drive whose weakest channel is at least [`WHITE_BALANCE_FULL`] of its
 /// strongest gets the full white balance of a `balance_whites_only` profile; a
-/// drive at [`WHITE_BALANCE_FROM`] or below gets none.
+/// drive at [`WHITE_BALANCE_FROM`] or below gets none. A part whose own white
+/// is less even than that gets the full balance from its white's ratio, and
+/// the band below scales with it.
 const WHITE_BALANCE_FROM: f32 = 0.15;
 const WHITE_BALANCE_FULL: f32 = 0.45;
 
 impl LedProfile {
     fn light(&self, duty: f32) -> f32 {
         duty.powf(self.gamma)
+    }
+
+    /// The two evenness thresholds (weakest over strongest channel) of a
+    /// `balance_whites_only` profile: a drive less even than the first gets no
+    /// white balance, and a drive at least as even as the second gets all of it.
+    fn white_balance_band(&self) -> (f32, f32) {
+        let [r, g, b] = self.white.map(f32::from);
+        let even = r.min(g).min(b) / r.max(g).max(b);
+        if even < WHITE_BALANCE_FULL {
+            (WHITE_BALANCE_FROM * even / WHITE_BALANCE_FULL, even)
+        } else {
+            (WHITE_BALANCE_FROM, WHITE_BALANCE_FULL)
+        }
     }
 
     /// Per-die gains that make [`Self::white`] come out neutral.
@@ -193,9 +208,8 @@ pub fn led_linear(profile: &LedProfile, r: u8, g: u8, b: u8) -> Option<[f32; 3]>
     let whiteness = if profile.balance_whites_only {
         let strongest = pwm[0].max(pwm[1]).max(pwm[2]);
         let weakest = pwm[0].min(pwm[1]).min(pwm[2]);
-        let t = ((weakest / strongest - WHITE_BALANCE_FROM)
-            / (WHITE_BALANCE_FULL - WHITE_BALANCE_FROM))
-            .clamp(0.0, 1.0);
+        let (from, full) = profile.white_balance_band();
+        let t = ((weakest / strongest - from) / (full - from)).clamp(0.0, 1.0);
         t * t * (3.0 - 2.0 * t)
     } else {
         1.0
