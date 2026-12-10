@@ -16,6 +16,7 @@ pub(in crate::app) mod card;
 pub(in crate::app) mod cdj1500x;
 pub(in crate::app) mod cdj3k;
 pub(in crate::app) mod cdj3kx;
+pub(in crate::app) mod xdjaz;
 
 use cdj3k_emu_panel::Model;
 
@@ -44,8 +45,7 @@ pub(in crate::app) fn for_model(model: Model) -> &'static Slate {
         Model::Cdj3k => &cdj3k::SLATE,
         Model::Cdj3kx => &cdj3kx::SLATE,
         Model::Cdj1500x => &cdj1500x::SLATE,
-        // The XDJ-AZ draws with the CDJ-3000X slate until it has its own.
-        Model::XdjAz => &cdj3kx::SLATE,
+        Model::XdjAz => &xdjaz::SLATE,
     }
 }
 

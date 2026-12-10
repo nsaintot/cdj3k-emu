@@ -6,7 +6,8 @@
 //! [`CdjApp::panel_state`].
 
 use cdj3k_emu_panel::miso_frame::{JogState, PanelState};
-use cdj3k_emu_panel::mosi_frame::MosiFrame;
+use cdj3k_emu_panel::mosi_frame::{LampState, MosiFrame};
+use cdj3k_emu_panel::Lamp;
 
 use super::{CdjApp, DeckInputs};
 
@@ -81,6 +82,12 @@ impl CdjApp {
     /// on that deck, so the shared jog drawing shows that deck's lamps.
     pub(crate) fn mosi(&self) -> MosiFrame<'_> {
         self.model.mosi_view(&self.led_state.frame, self.deck)
+    }
+
+    /// What the latest LED frame says about `lamp` of the active deck (see
+    /// [`Self::with_deck`]), or `None` on a player without it.
+    pub(super) fn deck_lamp(&self, lamp: Lamp) -> Option<LampState> {
+        self.mosi().lamp(lamp)
     }
 
     /// Whether the player on screen has a second deck, as the XDJ-AZ does.

@@ -4,7 +4,7 @@
 use cdj3k_emu_panel::Model;
 use egui::{Align2, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 
-use super::glyph::{draw_deck_glyph, draw_flat_glyph};
+use super::glyph::{draw_console_glyph, draw_deck_glyph, draw_flat_glyph};
 use super::paint::{lerp_color, text_width, tracked, tracked_center};
 use super::{PickerAction, PickerView};
 use crate::app::theme::{self, Palette};
@@ -54,6 +54,10 @@ const CHIP_GLYPH_GAP: f32 = 10.0;
 
 const PILL_FONT: f32 = 11.0;
 const PILL_TRACK: f32 = 1.5;
+/// The room kept on each side of a pill's label, and the pitch of its two
+/// lines when one line does not fit.
+const PILL_PAD_X: f32 = 8.0;
+const PILL_LINE_PITCH: f32 = 13.0;
 
 /// What a card's foot pill offers for its model.
 enum Pill {
@@ -194,16 +198,11 @@ fn draw_card(p: &egui::Painter, rect: Rect, card: &CardState, k: f32, pal: &Pale
             title_y - CARD_TITLE_FONT * 0.5 * k - CARD_GLYPH_GAP * k,
         ),
     );
+    let fill = lerp_color(pal.plate, pal.plate_hover, card.hover_t);
     match &slate.card.glyph {
-        CardGlyph::Riser(g) => draw_deck_glyph(
-            p,
-            area,
-            g,
-            pal,
-            lerp_color(pal.plate, pal.plate_hover, card.hover_t),
-            k,
-        ),
+        CardGlyph::Riser(g) => draw_deck_glyph(p, area, g, pal, fill, k),
         CardGlyph::Flat => draw_flat_glyph(p, area, k, pal.glyph, pal.glyph_detail),
+        CardGlyph::Console(g) => draw_console_glyph(p, area, g, pal, fill, k),
     }
     draw_pill(p, pill, &card.pill, card.hover_t, pal, k);
 }
@@ -323,12 +322,44 @@ fn draw_pill(p: &egui::Painter, pill: Rect, kind: &Pill, hover_t: f32, pal: &Pal
         Stroke::new(theme::HAIRLINE * k, pal.ink),
         egui::StrokeKind::Middle,
     );
-    tracked_center(
-        p,
-        pill.center(),
-        kind.label(),
-        &FontId::proportional(PILL_FONT * k),
-        text,
-        PILL_TRACK * k,
-    );
+    let font = FontId::proportional(PILL_FONT * k);
+    let track = PILL_TRACK * k;
+    let label = kind.label();
+    let (top, bottom) = split_label(label);
+    if bottom.is_empty()
+        || text_width(p, label, &font, track) <= pill.width() - 2.0 * PILL_PAD_X * k
+    {
+        tracked_center(p, pill.center(), label, &font, text, track);
+        return;
+    }
+    let dy = Vec2::new(0.0, PILL_LINE_PITCH * 0.5 * k);
+    tracked_center(p, pill.center() - dy, top, &font, text, track);
+    tracked_center(p, pill.center() + dy, bottom, &font, text, track);
+}
+
+/// Splits a label into two lines at the space that best balances them, the
+/// later one on a tie: "INSTALL & REPLACE" gives "INSTALL &" and "REPLACE". A
+/// label without a space stays on one line.
+fn split_label(label: &str) -> (&str, &str) {
+    let best = label
+        .match_indices(' ')
+        .rev()
+        .map(|(i, _)| i)
+        .min_by_key(|&i| i.abs_diff(label.len() - i - 1));
+    match best {
+        Some(i) => (&label[..i], &label[i + 1..]),
+        None => (label, ""),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_label;
+
+    #[test]
+    fn a_long_label_splits_into_balanced_lines() {
+        assert_eq!(split_label("INSTALL & REPLACE"), ("INSTALL &", "REPLACE"));
+        assert_eq!(split_label("INSTALL FIRMWARE"), ("INSTALL", "FIRMWARE"));
+        assert_eq!(split_label("LAUNCH"), ("LAUNCH", ""));
+    }
 }

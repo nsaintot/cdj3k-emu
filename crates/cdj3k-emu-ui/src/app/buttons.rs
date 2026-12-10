@@ -13,8 +13,9 @@ use super::CdjApp;
 /// arc-quadrant button's interaction region.
 const ARC_BTN_INTERACT_SAMPLES: usize = 16;
 
+/// A cache key for a colour.
 #[inline]
-fn color_to_u32(c: Color32) -> u32 {
+pub(in crate::app) fn color_to_u32(c: Color32) -> u32 {
     u32::from_le_bytes(c.to_array())
 }
 

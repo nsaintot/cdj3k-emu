@@ -27,15 +27,60 @@ pub(super) fn draw_main_lcd(
     layout: &UiScale,
     bezel: Rect,
 ) {
+    draw_lcd(app, ui, p, layout, bezel, None);
+}
+
+/// Draws the LCD's bezel at `bezel` and the picture over it at `picture`,
+/// both in reference units. The picture covers the bezel's border where they
+/// overlap.
+pub(super) fn draw_main_lcd_over_bezel(
+    app: &mut CdjApp,
+    ui: &mut egui::Ui,
+    p: &egui::Painter,
+    layout: &UiScale,
+    bezel: Rect,
+    picture: Rect,
+) {
+    draw_lcd(app, ui, p, layout, bezel, Some(picture));
+}
+
+fn draw_lcd(
+    app: &mut CdjApp,
+    ui: &mut egui::Ui,
+    p: &egui::Painter,
+    layout: &UiScale,
+    bezel: Rect,
+    picture: Option<Rect>,
+) {
     let bezel_rounding = layout.sc(LCD_ROUNDING_REF);
     let bezel_rect = layout.sr(bezel.left(), bezel.top(), bezel.width(), bezel.height());
     p.rect_filled(bezel_rect, bezel_rounding, Color32::from_rgb(10, 10, 12));
 
     let bezel_px = layout.sc(LCD_BEZEL_REF);
-    let display_rect = bezel_rect.shrink(bezel_px);
-    app.bloom_excludes.push(display_rect);
+    let glass = bezel_rect.shrink(bezel_px);
     let display_rounding = (bezel_rounding - bezel_px).max(2.0);
-    p.rect_filled(display_rect, display_rounding, COL_LCD_BG);
+    p.rect_filled(glass, display_rounding, COL_LCD_BG);
+    let border = DoubleBorderSpec::from_strokes_with_gap(
+        StrokeSpec {
+            width: layout.sc(LCD_BEZEL_REF),
+            color: COL_SILVER,
+        },
+        StrokeSpec {
+            width: layout.sc(LCD_BEZEL_REF),
+            color: COL_SILVER,
+        },
+        layout.sc(1.0),
+    );
+    let display_rect = match picture {
+        Some(r) => {
+            draw_bordered_rect_section(p, glass, None, None, border);
+            let r = layout.sr(r.left(), r.top(), r.width(), r.height());
+            p.rect_filled(r, 0.0, COL_LCD_BG);
+            r
+        }
+        None => glass,
+    };
+    app.bloom_excludes.push(display_rect);
 
     paint_lcd_content(app, p, layout, display_rect);
 
@@ -45,23 +90,9 @@ pub(super) fn draw_main_lcd(
         app.apply_lcd_touch(touch);
     }
 
-    draw_bordered_rect_section(
-        p,
-        display_rect,
-        None,
-        None,
-        DoubleBorderSpec::from_strokes_with_gap(
-            StrokeSpec {
-                width: layout.sc(LCD_BEZEL_REF),
-                color: COL_SILVER,
-            },
-            StrokeSpec {
-                width: layout.sc(LCD_BEZEL_REF),
-                color: COL_SILVER,
-            },
-            layout.sc(1.0),
-        ),
-    );
+    if picture.is_none() {
+        draw_bordered_rect_section(p, glass, None, None, border);
+    }
 }
 
 /// Draws what the glass shows: the display stream, dimmed while it is not

@@ -16,8 +16,37 @@ pub(in crate::app) enum CardGlyph {
     /// A cabinet with its screen in a block standing above the body, from the
     /// slate's own zones.
     Riser(Glyph),
-    /// A plain cabinet whose top is all screen housing (e.g. the CDJ-1500X).
+    /// A plain cabinet whose top is all screen housing, such as the CDJ-1500X.
     Flat,
+    /// A landscape unit with a deck on each side of a mixer, such as the XDJ-AZ.
+    Console(&'static ConsoleGlyph),
+}
+
+/// A two-deck unit's miniature. Every rectangle is a fraction of the canvas,
+/// and the jogs are given by their outer rectangles.
+pub(in crate::app) struct ConsoleGlyph {
+    /// The cabinet in the slate's reference units, so it is drawn at the same
+    /// units per pixel as the other models.
+    pub canvas: (f32, f32),
+    /// The body, and the housing that stands above it around the screen.
+    pub body: Rect,
+    pub tower: Rect,
+    pub screen: Rect,
+    /// The left deck's parts first, then the right deck's.
+    pub jogs: [Rect; 2],
+    pub pads: [Rect; 2],
+    /// The channel faders' travel, left to right.
+    pub faders: [Rect; 4],
+    /// The jog display's radius, as a fraction of the jog's.
+    pub jog_hub: f32,
+    /// Each deck's tempo fader frame.
+    pub tempos: [Rect; 2],
+    /// CUE and PLAY on the left deck, then on the right deck.
+    pub keys: [Rect; 4],
+    /// The block the browse pod's four arc keys fill, and the radius of the
+    /// bezel ring round its rotary in reference units.
+    pub pod: Rect,
+    pub pod_ring_r: f32,
 }
 
 /// Which media bay a deck carries at the head of its transport column. The bay

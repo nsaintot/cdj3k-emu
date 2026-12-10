@@ -32,6 +32,8 @@ const KNOB_STROKE: f32 = VINYL_SPEED_STROKE_REF;
 pub(in crate::app) const BEZEL_GAP: f32 = 12.0;
 pub(in crate::app) const BEZEL_WIDTH: f32 = 70.0;
 const BEZEL_STROKE: f32 = 6.0;
+/// The outer radius of the bezel.
+pub(in crate::app) const BEZEL_OUTER_R: f32 = KNOB_R + TOOTH_AMP + BEZEL_GAP + BEZEL_WIDTH;
 /// The keys' outer radius, and the angle each key spans from 12 or 6 o'clock.
 pub(in crate::app) const KEY_OUTER: f32 = 363.0;
 const KEY_SPAN: f32 = 50.0 * PI / 180.0;

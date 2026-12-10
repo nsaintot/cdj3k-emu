@@ -1,11 +1,12 @@
 //! The deck miniatures on the cards: the riser decks drawn from their
-//! [`Glyph`] description, and the CDJ-1500X's flat cabinet. The fractions
+//! [`Glyph`] description, the CDJ-1500X's flat cabinet, and the two-deck
+//! console drawn from its [`ConsoleGlyph`]. The fractions
 //! below come from AlphaTheta's outline drawings.
 
 use egui::{Color32, Pos2, Rect, Shape, Stroke, Vec2};
 
 use crate::app::theme::Palette;
-use crate::app::ui::slate::card::{Bay, Glyph};
+use crate::app::ui::slate::card::{Bay, ConsoleGlyph, Glyph};
 
 // The deck glyph draws the cabinet, the screen in its frame, the hot-cue
 // pads, the USB bay, the jog and the browse pod. No two parts touch. The
@@ -386,20 +387,38 @@ fn draw_pod(
     col: Color32,
 ) {
     let u = o.u;
-    let pod_c = o.at(g.pod.x, g.pod.y);
-    let (hw, ring_r) = (g.pod_half_w * u, g.pod_ring_r * u);
-    let half_h = GLYPH_POD_H_REF * 0.5 * u;
-    let round = GLYPH_POD_ROUND_REF * u;
+    let pod = Pod {
+        c: o.at(g.pod.x, g.pod.y),
+        half: Vec2::new(g.pod_half_w * u, GLYPH_POD_H_REF * 0.5 * u),
+        ring_r: g.pod_ring_r * u,
+        u,
+    };
+    draw_pod_at(p, &pod, detail, fill, col);
+}
+
+/// A browse pod in points: its centre, the half size of the block its four
+/// arc buttons fill, the bezel ring's radius, and the points per reference
+/// unit that size its corners and its hub.
+struct Pod {
+    c: Pos2,
+    half: Vec2,
+    ring_r: f32,
+    u: f32,
+}
+
+fn draw_pod_at(p: &egui::Painter, pod: &Pod, detail: Stroke, fill: Color32, col: Color32) {
+    let (pod_c, hw, half_h, ring_r) = (pod.c, pod.half.x, pod.half.y, pod.ring_r);
+    let round = GLYPH_POD_ROUND_REF * pod.u;
     if hw < ring_r {
         pod_arc_buttons(p, pod_c, Vec2::new(hw, half_h), ring_r, round, detail);
     } else {
         // The ring fits inside the block: draw one plain outline, with a seam
         // from each end of the block to the ring.
-        let pod = Rect::from_center_size(pod_c, Vec2::new(2.0 * hw, 2.0 * half_h));
-        p.rect_stroke(pod, round, detail, egui::StrokeKind::Middle);
+        let block = Rect::from_center_size(pod_c, 2.0 * pod.half);
+        p.rect_stroke(block, round, detail, egui::StrokeKind::Middle);
         for (y0, y1) in [
-            (pod.top(), pod_c.y - ring_r),
-            (pod_c.y + ring_r, pod.bottom()),
+            (block.top(), pod_c.y - ring_r),
+            (pod_c.y + ring_r, block.bottom()),
         ] {
             p.line_segment([Pos2::new(pod_c.x, y0), Pos2::new(pod_c.x, y1)], detail);
         }
@@ -408,7 +427,7 @@ fn draw_pod(
     // then draw the rotary on top.
     p.circle_filled(pod_c, ring_r, fill);
     p.circle_stroke(pod_c, ring_r, detail);
-    p.circle_filled(pod_c, GLYPH_POD_HUB_R_REF * u, col);
+    p.circle_filled(pod_c, GLYPH_POD_HUB_R_REF * pod.u, col);
 }
 
 /// Draws the arc buttons for a ring wider than the buttons, so each pair's
@@ -489,4 +508,108 @@ fn rounded_polygon(pts: &[(Pos2, f32)]) -> Vec<Pos2> {
         }
     }
     out
+}
+
+// ── The two-deck console's miniature ──────────────────────────────────────────
+
+/// The console's pads are drawn as the CDJ-3000X draws its hot-cue keys:
+/// the share of each key's pitch left as the gap, and the key's width over
+/// its height.
+const CONSOLE_PAD_GAP: f32 = 0.35;
+const CONSOLE_PAD_ASPECT: f32 = 1.8;
+/// CUE and PLAY, drawn smaller than on the panel so that the two keys stay
+/// apart.
+const CONSOLE_KEY_SHARE: f32 = 0.8;
+
+/// Draws a two-deck unit's miniature. The unit is wider than it is tall, so it
+/// is fitted to the area's width at most, and otherwise drawn at the same
+/// units per pixel as the other cabinets.
+pub(super) fn draw_console_glyph(
+    p: &egui::Painter,
+    area: Rect,
+    g: &ConsoleGlyph,
+    pal: &Palette,
+    fill: Color32,
+    k: f32,
+) {
+    let u = (area.height() / (GLYPH_CANVAS_H - GLYPH_FOOT_TRIM_REF)).min(area.width() / g.canvas.0);
+    let (w, h) = (g.canvas.0 * u, g.canvas.1 * u);
+    let outline = Rect::from_min_size(
+        Pos2::new(area.center().x - w * 0.5, area.bottom() - h),
+        Vec2::new(w, h),
+    );
+    let place = |r: Rect| {
+        Rect::from_min_max(
+            outline.lerp_inside(r.min.to_vec2()),
+            outline.lerp_inside(r.max.to_vec2()),
+        )
+    };
+
+    let col = pal.glyph;
+    let stroke = Stroke::new(GLYPH_STROKE * k, col);
+    let detail = Stroke::new(GLYPH_DETAIL_STROKE * k, pal.glyph_detail);
+    let body = place(g.body);
+    let tower = place(g.tower);
+    let silhouette = vec![
+        body.left_top(),
+        Pos2::new(tower.left(), body.top()),
+        tower.left_top(),
+        tower.right_top(),
+        Pos2::new(tower.right(), body.top()),
+        body.right_top(),
+        body.right_bottom(),
+        body.left_bottom(),
+    ];
+    p.add(Shape::closed_line(silhouette, stroke));
+    p.rect_filled(place(g.screen), GLYPH_SCREEN_ROUND * k, col);
+    let pod = place(g.pod);
+    let pod = Pod {
+        c: pod.center(),
+        half: pod.size() * 0.5,
+        ring_r: g.pod_ring_r * u,
+        u,
+    };
+    draw_pod_at(p, &pod, detail, fill, col);
+
+    for jog in g.jogs {
+        let jog = place(jog);
+        let r = jog.width() * 0.5;
+        p.circle_stroke(jog.center(), r, stroke);
+        p.circle_filled(jog.center(), r * g.jog_hub, col);
+    }
+    for key in g.keys {
+        let key = place(key);
+        p.circle_stroke(key.center(), key.width() * 0.5 * CONSOLE_KEY_SHARE, detail);
+    }
+    for tempo in g.tempos {
+        p.rect_stroke(
+            place(tempo),
+            GLYPH_FRAME_ROUND * k,
+            detail,
+            egui::StrokeKind::Middle,
+        );
+    }
+    for pads in g.pads {
+        draw_pad_rows(p, place(pads), col, k);
+    }
+    for fader in g.faders {
+        let fader = place(fader);
+        p.line_segment([fader.center_top(), fader.center_bottom()], detail);
+    }
+}
+
+/// Draws a deck's eight pads across `block` as two rows of four keys, each
+/// key centred on its pad.
+fn draw_pad_rows(p: &egui::Painter, block: Rect, col: Color32, k: f32) {
+    let pitch = block.width() / 4.0;
+    let h = pitch * (1.0 - CONSOLE_PAD_GAP) / CONSOLE_PAD_ASPECT;
+    let x = (
+        block.left() + pitch * CONSOLE_PAD_GAP * 0.5,
+        block.right() + pitch * CONSOLE_PAD_GAP * 0.5,
+    );
+    for v in [0.25, 0.75] {
+        let cy = block.top() + block.height() * v;
+        let row = Rect::from_min_max(Pos2::new(x.0, cy - h * 0.5), Pos2::new(x.1, cy + h * 0.5));
+        button_row(p, row, 4, CONSOLE_PAD_GAP, col, k);
+    }
 }
