@@ -37,7 +37,7 @@ pub use installed::installed_kind;
 pub use slots::{close_other_slots, other_slots_open};
 pub use version::Version;
 
-const LATEST: &str = "https://github.com/nsaintot/cdj3k-emu/releases/latest/download";
+const LATEST: &str = "https://github.com/ntsr-division/cdj3k-emu/releases/latest/download";
 const INDEX_NAME: &str = "cdj3k-emu-update.json";
 
 /// Where the latest release's index is.
@@ -52,7 +52,7 @@ pub fn appcast_url() -> String {
 
 /// The page that lists every release, for an installation the updater does
 /// not manage.
-pub const RELEASES_PAGE: &str = "https://github.com/nsaintot/cdj3k-emu/releases";
+pub const RELEASES_PAGE: &str = "https://github.com/ntsr-division/cdj3k-emu/releases";
 
 /// What the latest release means for this installation.
 #[derive(Clone, Debug)]

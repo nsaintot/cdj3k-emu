@@ -45,9 +45,9 @@ pub(in crate::app) use glyphs::cube_glyph;
 pub(in crate::app) use pieces::dashed_rect;
 
 pub(in crate::app) const DOCS_URL: &str =
-    "https://github.com/nsaintot/cdj3k-emu/blob/main/docs/mods.md";
+    "https://github.com/ntsr-division/cdj3k-emu/blob/main/docs/mods.md";
 pub(in crate::app) const TEMPLATE_URL: &str =
-    "https://github.com/nsaintot/cdj3k-emu/tree/main/docs/mods/example";
+    "https://github.com/ntsr-division/cdj3k-emu/tree/main/docs/mods/example";
 
 const LIST_SUB: &str = "Enabled mods run in list order at each boot, before the player app starts";
 const EMPTY_SUB: &str = "No mods in this slot.";

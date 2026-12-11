@@ -6,7 +6,7 @@ host. CI builds the releases; see [Releases and updates](releases.md).
 ## Every host
 
 ```bash
-git clone https://github.com/nsaintot/cdj3k-emu
+git clone https://github.com/ntsr-division/cdj3k-emu
 cd cdj3k-emu
 
 # 1. Fetch the winit release from crates.io and apply winit/patches/.

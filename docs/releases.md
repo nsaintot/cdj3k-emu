@@ -85,7 +85,7 @@ and pre-releases are never offered. Both carry the release notes
 {
   "schema": 1,
   "version": "0.4.0",
-  "notes": "https://github.com/nsaintot/cdj3k-emu/releases/tag/v0.4.0",
+  "notes": "https://github.com/ntsr-division/cdj3k-emu/releases/tag/v0.4.0",
   "release_notes": "## Automatic updates\n* …",
   "packages": [
     { "os": "windows", "arch": "aarch64", "kind": "inno",
