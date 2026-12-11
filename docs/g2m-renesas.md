@@ -6,9 +6,11 @@ prototype build pipeline, contain a different aarch64 kernel that targets the **
 on the "Salvator-X" reference board. Internally Pioneer calls this build path
 **G2M** (after the R-Car generation, *Gen3 M3-W*).
 
-The firmware extractor (`cdj3k_emu_firmware::extract_kernel`) rejects G2M
-payloads with `ExtractError::UnsupportedG2M`. This document describes the G2M
-format and what supporting it would take.
+The install guest runs the RK3399 package, `images/CDJ3K-RK3399.iso`, when a
+CDJ-3000 `.UPD` carries one. A
+package built only for G2M has no such ISO, and its updater fails in the
+install guest. This document describes the G2M format and what supporting it
+would take.
 
 ## How to recognise a G2M UPD
 
@@ -21,8 +23,8 @@ format and what supporting it would take.
 | Kernel size | ~91 MB (with embedded initramfs) | ~72 MB |
 | Embedded initramfs compression | LZ4 legacy | gzip |
 
-The extractor uses the "rk3399" path/content marker as the discriminator (see
-`extract_image_from_tar_gz` in `crates/cdj3k-emu-firmware/src/extract.rs`).
+The install guest chooses the RK3399 package by the presence of
+`images/CDJ3K-RK3399.iso` (see `guest/bootstrap/init`).
 
 ## UPD layout (legacy, 2020-09-08 sample)
 
@@ -149,17 +151,6 @@ Each option is a large change, so G2M stays unsupported.
 
 ## What stays in tree
 
-The extraction pipeline retains a couple of G2M-friendly capabilities that are
-cheap to keep:
-
-- `extract_initramfs` scans for **both** gzip and LZ4 legacy magic and picks
-  the largest valid cpio newc/crc result. This makes the extractor robust to
-  the kernel's embedded `.config` (small gzip, not a cpio) and would work for a
-  G2M kernel if the gate were removed.
-- The `read_firmware_info` path tolerates UPDs without `CDJ3K-RK3399.ISO` and
-  falls back to the outer ISO, so version metadata can still be read from a
-  legacy UPD even when the kernel itself is rejected later.
-
-The gate lives in `extract_image_from_tar_gz` in
-`crates/cdj3k-emu-firmware/src/extract.rs`. It is a single branch and easy to
-remove.
+`extract_initramfs` scans for both gzip and LZ4 legacy magic and picks the
+largest valid cpio newc/crc result, so it would read a G2M kernel's initramfs
+too.
