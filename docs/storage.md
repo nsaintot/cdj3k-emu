@@ -170,9 +170,18 @@ U-Boot variable, `serial` is the `/proc/cpuinfo` value and `N` is `strtol` of
 the serial's last two hex digits. It opens only for that serial (see
 [SoC serial](#soc-serial)).
 
+The updater installs the cabinet only when `/lib/firmware` holds `genkey_pb`
+and `genkey_pr`. A deck has them from its recovery partition. CDJ-3000X 1.41
+and older packages ship neither, so the install guest supplies them:
+
+| Generator | Source |
+|---|---|
+| `genkey_pr` | `usr/sbin/genkey_pr` from the root file system inside the package's `images/images.tar.gz`, the binary that opens the cabinet at boot |
+| `genkey_pb` | a script printing `sha512hex(model + input)`; `update_env` passes `sha512hex(images/images.tar.gz)` on stdin, which gives the passphrase of the vendor container's first keyslot |
+
 The install log says `[install] the settings partition holds cabinet.img` or
 `[install] the package installed no cabinet.img`. Packages without a cabinet,
-such as CDJ-3000X 1.41, run without Widevine and Device Library Plus.
+such as CDJ-3000 3.64, run without Widevine and Device Library Plus.
 
 ### File systems
 

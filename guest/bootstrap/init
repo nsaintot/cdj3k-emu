@@ -113,6 +113,40 @@ fi
 say "unpacked the package"
 [ -x /mnt/iso/usb_update.sh ] || fail failed "the package has no usb_update.sh"
 for g in genkey_pb genkey_pr; do [ -e /mnt/iso/$g ] && ln -sf /mnt/iso/$g /lib/firmware/$g; done
+# The updater installs cabinet.img only when /lib/firmware holds both key
+# generators, and update_env keys it with them. A deck has them from its
+# recovery partition; packages that do not carry them (CDJ-3000X 1.41 and
+# older) get genkey_pr from the package's own root file system, the binary the
+# deck runs at boot to open the cabinet, and a genkey_pb that prints
+# sha512(model + the image hash update_env passes on stdin), the passphrase of
+# the vendor container's first key slot.
+if [ -f /mnt/iso/images/cabinet.img ] && [ -f /mnt/iso/images/images.tar.gz ] \
+  && { [ ! -e /lib/firmware/genkey_pr ] || [ ! -e /lib/firmware/genkey_pb ]; }; then
+  if [ ! -e /lib/firmware/genkey_pr ]; then
+    mkdir -p /scratch/rootfs
+    tar -xzOf /mnt/iso/images/images.tar.gz Image > /scratch/Image 2> /dev/null
+    # The byte offset of each gzip header in the kernel; one starts its initramfs.
+    for o in $(tr '\000' '\001' < /scratch/Image | LC_ALL=C awk 'BEGIN { RS = "\037" }
+        NR > 1 && substr($0, 1, 2) == "\213\010" { print q - 1 } { q += length($0) + 1 }'); do
+      tail -c +$((o + 1)) /scratch/Image | gunzip 2> /dev/null | (cd /scratch/rootfs && cpio -id usr/sbin/genkey_pr 2> /dev/null)
+      [ -f /scratch/rootfs/usr/sbin/genkey_pr ] && break
+    done
+    rm -f /scratch/Image
+    if [ -f /scratch/rootfs/usr/sbin/genkey_pr ]; then
+      install -m 755 /scratch/rootfs/usr/sbin/genkey_pr /lib/firmware/genkey_pr
+    else
+      say "the package carries no genkey_pr: the cabinet stays shut"
+    fi
+  fi
+  if [ ! -e /lib/firmware/genkey_pb ] && [ -e /lib/firmware/genkey_pr ]; then
+    cat > /lib/firmware/genkey_pb << 'EOF'
+#!/bin/sh
+printf '%s%s' "$(fw_printenv -n model)" "$(cat)" | sha512sum | cut -d ' ' -f 1
+EOF
+    chmod 755 /lib/firmware/genkey_pb
+    say "staged the cabinet key generators"
+  fi
+fi
 release=$(head -n 1 /mnt/iso/images/release.txt 2> /dev/null | tr -d '\r\n ')
 
 mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix

@@ -89,17 +89,12 @@ images differ, a step checks what the rootfs holds, not the model:
   dummy interface, renamed at boot and left down, with eth0's address made
   local. Without it, service mode's version page re-runs `ifconfig mlan0`
   twice a second.
-- Patch 14 copies `cabinet.img` onto the settings partition only when the
-  install staged one, which it does when the image carries
-  `images/cabinet.img`.
 - Patch 20 waits on the player's own process name before unmounting.
 
 A few steps check the slug, because the images do not show the difference:
 
 - Patch 02 installs the bundled `dropbear_aarch64` on the CDJ-1500X and the
   XDJ-AZ, which ship no SSH server.
-- Patch 14 reads the staged cabinet from the partition the deck's layout
-  leaves free (see [Storage](storage.md)).
 - Patch 16 sets Xorg's `AccelMethod` to `none` on the CDJ-1500X, whose
   modesetting build cannot allocate EXA pixmaps on virtio-gpu.
 - Patch 18 writes the XDJ-AZ's `/etc/asound.conf`. EP147 waits until it can
