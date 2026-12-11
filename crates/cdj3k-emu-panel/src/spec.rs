@@ -76,10 +76,6 @@ pub struct ModelSpec {
     /// `0` where the udev rules give `mmcblk1` to the SD card, as on the
     /// CDJ-1500X.
     pub emmc_index: u32,
-    /// The U-Boot variable the deck's updater records `images/system.rev`
-    /// under: `rev_kernel` on the CDJ-3000, `rev_system` on the CDJ-3000X.
-    /// `None` where the environment carries no revision.
-    pub system_rev_env: Option<&'static str>,
     /// What Pioneer calls this deck's `.UPD`, without the version suffix, as
     /// in `CDJ3Kv322.UPD` or `CDJ3000Xv140.UPD`. The installer compares the
     /// file's name against these, because a `.UPD` is a bare LUKS container

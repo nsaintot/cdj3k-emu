@@ -1,0 +1,229 @@
+#!/bin/bash
+# Init of the install guest. It stands in for the deck's recovery system: it
+# opens the update file, runs the firmware's own usb_update.sh against the
+# blank eMMC, and hands the installed kernel back to the host.
+#
+# Disks, in the order the kernel names them:
+#   /dev/mmcblk0 or /dev/mmcblk1  the slot's eMMC (virtio_blk.emmc_index)
+#   /dev/sdb                      the update file, read-only
+#   /dev/vdc                      scratch space for /tmp and the unpacked package
+#   /dev/vdd                      job header in, result header and kernel out
+#
+# The handback layout is in crates/cdj3k-emu-firmware/src/install.rs.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+HANDBACK=/dev/vdd
+PAYLOAD_OFFSET=1048576
+
+# Each progress line carries the guest's uptime, so a slow stage shows.
+say() { echo "=== install: [$(cut -d ' ' -f 1 /proc/uptime) s] $*"; }
+off() { sync; echo o > /proc/sysrq-trigger; sleep 10; }
+result() { printf 'CDJ3K-INSTALL-RESULT 1\n%s\nend\n' "$1" | dd of=$HANDBACK bs=4096 conv=sync,fsync status=none; }
+fail() { say "$2"; result "status $1"; off; exit 1; }
+
+mount -t proc proc /proc; mount -t sysfs sys /sys; mount -t devtmpfs dev /dev
+mkdir -p /dev/pts /dev/shm /run; mount -t devpts devpts /dev/pts
+mount -t tmpfs tmpfs /dev/shm; mount -t tmpfs tmpfs /run
+mkdir -p /run/lock /run/cryptsetup
+# cryptsetup reads --key-file /dev/stdin, which devtmpfs does not create.
+ln -sf /proc/self/fd /dev/fd; ln -sf /proc/self/fd/0 /dev/stdin
+ln -sf /proc/self/fd/1 /dev/stdout; ln -sf /proc/self/fd/2 /dev/stderr
+
+# Read the job, then clear it so the key does not stay on the disk.
+head -c 4096 $HANDBACK | tr -d '\000' > /run/job
+dd if=/dev/zero of=$HANDBACK bs=4096 count=1 conv=fsync status=none
+head -n 1 /run/job | grep -qx 'CDJ3K-INSTALL-JOB 1' || fail malformed "the handback disk holds no job"
+n=0
+while read -r k v; do
+  [ "$k" = key ] || continue
+  n=$((n + 1)); printf '%s' "$v" | base64 -d > /run/key.$n
+done < /run/job
+say "read the job"
+
+# The updater exports and unexports GPIOs and reads their values, the highest
+# numbered 160. A writable copy of /sys/class with a fake gpio class gives it
+# something to write to.
+mkdir -p /run/realclass /run/fakeclass && mount --bind /sys/class /run/realclass
+for c in /run/realclass/*; do ln -s "$c" /run/fakeclass/; done
+rm -f /run/fakeclass/gpio; mkdir -p /run/fakeclass/gpio
+: > /run/fakeclass/gpio/export; : > /run/fakeclass/gpio/unexport
+for g in $(seq 0 160); do
+  mkdir -p /run/fakeclass/gpio/gpio$g
+  echo 0 > /run/fakeclass/gpio/gpio$g/value; echo in > /run/fakeclass/gpio/gpio$g/direction
+done
+mount --bind /run/fakeclass /sys/class
+
+# genkey_pr hashes the SoC serial from /proc/cpuinfo into the cabinet key.
+serial=$(sed -n 's/.*cdj3k\.serial=\([0-9a-f]*\).*/\1/p' /proc/cmdline)
+{ cat /proc/cpuinfo; printf 'Serial\t\t: %s\n' "$serial"; } > /run/cpuinfo
+mount --bind /run/cpuinfo /proc/cpuinfo
+
+mkfs.ext4 -q -F /dev/vdc && mkdir -p /scratch && mount /dev/vdc /scratch || fail failed "no scratch disk"
+mkdir -p /scratch/tmp /scratch/pkg /mnt/iso /lib/firmware /home/root
+chmod 1777 /scratch/tmp; mount --bind /scratch/tmp /tmp
+
+if [ -b /dev/mmcblk0 ]; then emmc=mmcblk0; else emmc=mmcblk1; fi
+# The emulator keeps the U-Boot environment at this offset for every model.
+# The bind mount stops an update script from pointing fw_printenv elsewhere.
+echo "/dev/$emmc 0x3f8000 0x8000" > /etc/fw_env.config
+mount --bind /etc/fw_env.config /etc/fw_env.config && mount -o remount,ro,bind /etc/fw_env.config
+
+# A factory eMMC has its file systems in place; the updater only mounts them.
+part_of() { for d in /dev/"$emmc"p*; do [ "$(blkid -s PARTLABEL -o value "$d")" = "$1" ] && echo "$d"; done; }
+for name in recovery firmware-a firmware-b; do
+  d=$(part_of $name); [ -n "$d" ] || continue
+  [ "$(blkid -s TYPE -o value "$d")" = vfat ] || mkfs.vfat -F 32 -s 1 "$d" > /dev/null
+done
+for name in settings userdata setting update reserve; do
+  d=$(part_of $name); [ -n "$d" ] || continue
+  [ "$(blkid -s TYPE -o value "$d")" = ext4 ] || mkfs.ext4 -q -F "$d"
+done
+
+say "formatted the eMMC partitions"
+
+# Open the update file. A .UPD is LUKS1, at offset 0 or behind a 512-byte
+# decoy header; without a key the disk is the decrypted ISO itself.
+src=/dev/sdb
+if [ $n -gt 0 ]; then
+  src=
+  for off in 0 512; do
+    losetup -r -o $off /dev/loop0 /dev/sdb || continue
+    for i in $(seq 1 $n); do
+      cryptsetup open --readonly --type luks1 --key-file /run/key.$i /dev/loop0 upd 2> /dev/null && { src=/dev/mapper/upd; break 2; }
+    done
+    losetup -d /dev/loop0
+  done
+  rm -f /run/key.*
+  [ -n "$src" ] || fail no-key "the key does not open the update file"
+fi
+say "opened the update file"
+# Copies the files of an ISO 9660 image, a device or a file, to a directory.
+unpack() { mount -t iso9660 -o ro "$1" /run/iso && cp -a /run/iso/. "$2"/ && umount /run/iso; }
+mkdir -p /run/iso
+unpack $src /scratch/pkg || fail failed "the update file is not an ISO 9660 image"
+# A CDJ-3000 package carries the RK3399 package as a nested ISO; the outer
+# one is for the Renesas board.
+if [ -f /scratch/pkg/images/CDJ3K-RK3399.iso ]; then
+  mkdir -p /scratch/rk3399
+  unpack /scratch/pkg/images/CDJ3K-RK3399.iso /scratch/rk3399 || fail failed "the nested RK3399 package does not unpack"
+  chmod -R u+w /scratch/rk3399
+  mount --bind /scratch/rk3399 /mnt/iso
+else
+  mount --bind /scratch/pkg /mnt/iso
+fi
+say "unpacked the package"
+[ -x /mnt/iso/usb_update.sh ] || fail failed "the package has no usb_update.sh"
+for g in genkey_pb genkey_pr; do [ -e /mnt/iso/$g ] && ln -sf /mnt/iso/$g /lib/firmware/$g; done
+# The updater installs cabinet.img only when /lib/firmware holds both key
+# generators, and update_env keys it with them. A deck has them from its
+# recovery partition; packages that do not carry them (CDJ-3000X 1.41 and
+# older) get genkey_pr from the package's own root file system, the binary the
+# deck runs at boot to open the cabinet, and a genkey_pb that prints
+# sha512(model + the image hash update_env passes on stdin), the passphrase of
+# the vendor container's first key slot.
+if [ -f /mnt/iso/images/cabinet.img ] && [ -f /mnt/iso/images/images.tar.gz ] \
+  && { [ ! -e /lib/firmware/genkey_pr ] || [ ! -e /lib/firmware/genkey_pb ]; }; then
+  if [ ! -e /lib/firmware/genkey_pr ]; then
+    mkdir -p /scratch/rootfs
+    tar -xzOf /mnt/iso/images/images.tar.gz Image > /scratch/Image 2> /dev/null
+    # The byte offset of each gzip header in the kernel; one starts its initramfs.
+    for o in $(tr '\000' '\001' < /scratch/Image | LC_ALL=C awk 'BEGIN { RS = "\037" }
+        NR > 1 && substr($0, 1, 2) == "\213\010" { print q - 1 } { q += length($0) + 1 }'); do
+      tail -c +$((o + 1)) /scratch/Image | gunzip 2> /dev/null | (cd /scratch/rootfs && cpio -id usr/sbin/genkey_pr 2> /dev/null)
+      [ -f /scratch/rootfs/usr/sbin/genkey_pr ] && break
+    done
+    rm -f /scratch/Image
+    if [ -f /scratch/rootfs/usr/sbin/genkey_pr ]; then
+      install -m 755 /scratch/rootfs/usr/sbin/genkey_pr /lib/firmware/genkey_pr
+    else
+      say "the package carries no genkey_pr: the cabinet stays shut"
+    fi
+  fi
+  if [ ! -e /lib/firmware/genkey_pb ] && [ -e /lib/firmware/genkey_pr ]; then
+    cat > /lib/firmware/genkey_pb << 'EOF'
+#!/bin/sh
+printf '%s%s' "$(fw_printenv -n model)" "$(cat)" | sha512sum | cut -d ' ' -f 1
+EOF
+    chmod 755 /lib/firmware/genkey_pb
+    say "staged the cabinet key generators"
+  fi
+fi
+release=$(head -n 1 /mnt/iso/images/release.txt 2> /dev/null | tr -d '\r\n ')
+
+mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix
+Xvfb :0 -screen 0 1280x800x24 -nolisten tcp > /dev/null 2>&1 &
+for t in $(seq 1 40); do [ -S /tmp/.X11-unix/X0 ] && break; sleep 0.25; done
+export DISPLAY=:0 LANGUAGE=1
+
+# Find the updater's own binary, to test it for an anti-tamper monitor.
+updater_bin=/mnt/iso/Updater
+[ -f "$updater_bin" ] || updater_bin=$(find /mnt/iso -maxdepth 2 -name Updater -type f 2> /dev/null | head -n 1)
+
+# The updater paces its progress screen to a fixed time estimate and reports
+# success only once the estimate runs out. fastclock.so runs its clocks and
+# timed waits ten times faster; the commands it starts run at normal speed.
+# A build whose Updater watches for tampering (an AntiDebug monitor) stalls
+# when a library is preloaded into it, so it keeps a real clock.
+preload=
+if [ -n "$updater_bin" ] && ! LC_ALL=C grep -a -q 'AntiDebug\|startMonitor' "$updater_bin"; then
+  preload="LD_PRELOAD=/usr/lib/fastclock.so FASTCLOCK=10 FASTCLOCK_ONLY=Updater"
+fi
+
+say "running usb_update.sh for release ${release:-unknown}"
+# The updater's output goes to the console with its own prefix, less the
+# once-a-second keep-alive and power-switch poll lines.
+( cd /mnt/iso && env $preload ./usb_update.sh /mnt/iso 1 2>&1 | tee /scratch/updater.log \
+  | while IFS= read -r l; do
+      case $l in *'keepAlive !!'* | *'PowerSW check'*) ;; *[![:space:]]*) echo "=== updater: $l" ;; esac
+    done ) &
+# The updater never exits after its last message: it waits for the power
+# switch. Stop waiting at that message, once no updater process is left, or
+# after the cap. The cap stays under the host's per-rung timeout so the host
+# does not kill the guest first under TCG.
+cap=3300
+SECONDS=0
+while [ $SECONDS -lt $cap ]; do
+  grep -qE 'POWER OFF|UPDATE failed|UPDATE successfully finished' /scratch/updater.log 2> /dev/null && break
+  [ $SECONDS -gt 5 ] && ! pgrep -x usb_update.sh > /dev/null && ! pgrep -x Updater > /dev/null && break
+  sleep 0.2
+done
+t=$SECONDS
+[ $t -ge $cap ] && fail failed "the updater did not finish within $cap s"
+# The Updater writes update_status after its success message.
+for i in $(seq 1 25); do
+  [ "$(fw_printenv -n update_status 2> /dev/null)" = success ] && break
+  sleep 0.2
+done
+grep -q 'UPDATE successfully finished' /scratch/updater.log && [ "$(fw_printenv -n update_status 2> /dev/null)" = success ] \
+  || fail failed "the updater did not finish the install"
+say "the updater finished after $t s"
+
+# Hand back the kernel the next boot would load.
+part=$(fw_printenv -n part 2> /dev/null | sed -n 's/.*:\([0-9]*\)$/\1/p')
+if [ -n "$part" ]; then
+  mkdir -p /run/k && mount -o ro /dev/"$emmc"p$part /run/k || fail failed "the kernel partition p$part does not mount"
+  [ -f /run/k/Image ] || fail failed "p$part holds no Image"
+  size=$(stat -c %s /run/k/Image); kind=image
+  dd if=/run/k/Image of=$HANDBACK bs=1M seek=$PAYLOAD_OFFSET oflag=seek_bytes conv=fsync status=none
+  umount /run/k
+else
+  case "$(fw_printenv -n kernel_bank 2> /dev/null)" in B) d=$(part_of bootb);; *) d=$(part_of boota);; esac
+  [ -n "$d" ] || fail failed "no boot partition for the kernel bank"
+  size=$(blockdev --getsize64 "$d"); kind=fit
+  dd if="$d" of=$HANDBACK bs=1M seek=$PAYLOAD_OFFSET oflag=seek_bytes conv=fsync status=none
+fi
+say "handed back the $kind kernel ($size bytes)"
+
+# The updater copies cabinet.img onto the settings partition and keys it for
+# the serial above. Without it the deck runs without Widevine and Device
+# Library Plus.
+d=$(part_of settings); [ -n "$d" ] || d=$(part_of setting)
+mkdir -p /run/s
+if [ -n "$d" ] && mount -o ro "$d" /run/s; then
+  if [ -f /run/s/cabinet.img ]; then say "the settings partition holds cabinet.img"; else say "the package installed no cabinet.img"; fi
+  umount /run/s
+fi
+result "status ok
+kernel $kind
+size $size
+release $release"
+off

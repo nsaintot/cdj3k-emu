@@ -6,35 +6,28 @@ use std::sync::{Arc, Mutex};
 
 use egui::Context;
 
-use cdj3k_emu_firmware::LuksKey;
+use cdj3k_emu_firmware::{Install, InstallError, LuksKey};
 use cdj3k_emu_panel::Model;
-use cdj3k_emu_storage::{FirmwareInfo, StagedFirmware};
+use cdj3k_emu_storage::StagedFirmware;
 
 #[derive(Clone, Debug)]
 pub(super) enum ProvisionStep {
-    Decrypting,
-    ExtractingKernel,
-    PatchingInitramfs,
     CreatingEmmc,
+    Installing,
+    PatchingInitramfs,
     Done,
     Error(String),
 }
 
-/// The four stages a run goes through, in the order the meter draws them.
-pub(super) const STAGES: [&str; 4] = [
-    "Decrypt",
-    "Extract kernel",
-    "Patch initramfs",
-    "Create eMMC image",
-];
+/// The stages a run goes through, in the order the meter draws them.
+pub(super) const STAGES: [&str; 3] = ["Create eMMC image", "Install firmware", "Patch initramfs"];
 
 impl ProvisionStep {
     pub(super) fn label(&self) -> &str {
         match self {
-            Self::Decrypting => "Decrypting firmware…",
-            Self::ExtractingKernel => "Extracting kernel…",
-            Self::PatchingInitramfs => "Patching initramfs…",
             Self::CreatingEmmc => "Creating eMMC image…",
+            Self::Installing => "Installing firmware…",
+            Self::PatchingInitramfs => "Patching initramfs…",
             Self::Done => "Done",
             Self::Error(_) => "Error",
         }
@@ -43,10 +36,9 @@ impl ProvisionStep {
     /// Which of [`STAGES`] the run is on, if it is still on one.
     pub(super) fn stage(&self) -> Option<usize> {
         match self {
-            Self::Decrypting => Some(0),
-            Self::ExtractingKernel => Some(1),
+            Self::CreatingEmmc => Some(0),
+            Self::Installing => Some(1),
             Self::PatchingInitramfs => Some(2),
-            Self::CreatingEmmc => Some(3),
             Self::Done | Self::Error(_) => None,
         }
     }
@@ -182,62 +174,64 @@ fn install(job: &Job, run: &Run) -> Result<(), Stopped> {
     );
     let staged = run.check(StagedFirmware::new(job.instance))?;
     let paths = staged.paths.clone();
+    let out_dir = paths.dir().to_path_buf();
+    run.check(std::fs::create_dir_all(&out_dir))?;
     log!(
         run,
         "[slot] The staging directory is {}.",
-        paths.dir().display()
+        out_dir.display()
     );
 
     // An `.iso` is already decrypted, so its name is not checked.
     if job.key.is_some() {
         check_name(job, run)?;
     }
-
-    // 1. Decrypt the UPD into an ISO in the staging directory, or use the given
-    //    ISO as it is.
-    run.set(ProvisionStep::Decrypting);
-    let tmp_iso = decrypt(job, paths.dir(), run)?;
-    let firmware_info = read_firmware_info(&tmp_iso, run);
-
-    // 2. Install the vanilla kernel.
-    run.set(ProvisionStep::ExtractingKernel);
-    let out_dir = paths.dir().to_path_buf();
-    run.check(std::fs::create_dir_all(&out_dir))?;
-    // The vanilla kernel ships in the app bundle.
+    // The emulator's kernel and the install guest ship in the app bundle.
     let resources_dir = bundled_resources();
-    let kernel_src = resources_dir.join("Image");
-    install_kernel(&kernel_src, &paths.kernel, run)?;
+    let kernel = resources_dir.join("Image");
+    let serial = soc_serial(run)?;
+    log!(run, "[serial] The SoC serial is {}.", serial);
 
-    // 3. Extract the Pioneer initramfs and patch it. The Pioneer firmware is
-    //    the base of the rootfs, because the app binary and the Pioneer
-    //    libraries live there.
+    // 1. A blank eMMC, as a deck leaves the factory.
+    run.set(ProvisionStep::CreatingEmmc);
+    create_emmc(job, paths.emmc.clone(), run)?;
+
+    // 2. The firmware's own updater installs the update on it. The install
+    //    guest hands back the kernel it installed, which carries the Pioneer
+    //    initramfs: the base of the rootfs, with the app and its libraries.
+    run.set(ProvisionStep::Installing);
+    let initramfs_orig = out_dir.join("initramfs-orig.cpio");
+    let bootstrap = resources_dir.join(cdj3k_emu_firmware::install::BOOTSTRAP);
+    let release = install_firmware(
+        job,
+        &kernel,
+        &bootstrap,
+        &paths.emmc,
+        &serial,
+        &initramfs_orig,
+        &out_dir,
+        run,
+    )?;
+
+    // 3. Patch the initramfs and install the emulator's kernel.
     run.set(ProvisionStep::PatchingInitramfs);
     log!(
         run,
         "[patch] The resources directory is {}.",
         resources_dir.display()
     );
-    let initramfs_orig = out_dir.join("initramfs-orig.cpio");
-    extract_initramfs(&tmp_iso, &out_dir, &initramfs_orig, run)?;
+    install_kernel(&kernel, &paths.kernel, run)?;
     let patch = Patch {
         orig: &initramfs_orig,
         resources: &resources_dir,
-        kernel: &kernel_src,
+        kernel: &kernel,
         out: &paths.initramfs,
     };
     patch_initramfs(&patch, job.ssh, run)?;
     log!(run, "[patch] Wrote {}.", paths.initramfs.display());
     let _ = std::fs::remove_file(&initramfs_orig);
 
-    // 4. Create the eMMC qcow2 image.
-    run.set(ProvisionStep::CreatingEmmc);
-    let serial = soc_serial(run)?;
-    log!(run, "[serial] The SoC serial is {}.", serial);
-    let cabinet = stage_cabinet(&tmp_iso, job.model, &serial, run);
-    let release = firmware_info.release.clone();
-    create_emmc(job, paths.emmc.clone(), firmware_info, cabinet, run)?;
-
-    // 5. Record the staged installation as complete, so the window that owns
+    // 4. Record the staged installation as complete, so the window that owns
     //    the slot can swap it in.
     if let Some(prev) = cdj3k_emu_storage::InstanceSettings::saved_model(job.instance) {
         if prev != job.model {
@@ -247,7 +241,6 @@ fn install(job: &Job, run: &Run) -> Result<(), Stopped> {
             );
         }
     }
-    let _ = std::fs::remove_file(paths.dir().join("firmware.iso.tmp"));
     run.check(staged.finish(job.model, release.as_deref(), &serial))
 }
 
@@ -267,51 +260,51 @@ fn check_name(job: &Job, run: &Run) -> Result<(), Stopped> {
     }
 }
 
-/// The firmware's ISO image: the `.UPD` decrypted into `dir`, or the given
-/// file when it is one already.
-fn decrypt(job: &Job, dir: &Path, run: &Run) -> Result<PathBuf, Stopped> {
-    let Some(key) = &job.key else {
-        log!(
-            run,
-            "[decrypt] {} is already an ISO 9660 image; skipping decryption.",
-            job.upd_path.display()
-        );
-        return Ok(job.upd_path.clone());
-    };
-    log!(run, "[decrypt] Opening {}.", job.upd_path.display());
-    let tmp_iso = dir.join("firmware.iso.tmp");
-    log!(run, "[decrypt] Writing the ISO to {}.", tmp_iso.display());
-    run.check(cdj3k_emu_firmware::decrypt_upd(
-        &job.upd_path,
-        key,
-        &tmp_iso,
-    ))?;
-    log!(run, "[decrypt] Wrote the ISO.");
-    Ok(tmp_iso)
-}
-
-fn read_firmware_info(iso: &Path, run: &Run) -> FirmwareInfo {
-    match cdj3k_emu_firmware::read_firmware_info(iso) {
-        Ok(info) => {
-            let unknown = "(unknown)";
-            log!(
-                run,
-                "[firmware] release={} rev_apl={} rev_system={} miniloader={}",
-                info.release.as_deref().unwrap_or(unknown),
-                info.rev_apl.as_deref().unwrap_or(unknown),
-                info.rev_system.as_deref().unwrap_or(unknown),
-                info.miniloader.as_deref().unwrap_or(unknown),
-            );
-            info
-        }
-        Err(e) => {
-            log!(
-                run,
-                "[firmware] Could not read the version info ({e}); every field is unknown."
-            );
-            FirmwareInfo::default()
-        }
+/// Runs the install guest. Returns the release the package names.
+fn install_firmware(
+    job: &Job,
+    kernel: &Path,
+    bootstrap: &Path,
+    emmc: &Path,
+    serial: &str,
+    initramfs_out: &Path,
+    work_dir: &Path,
+    run: &Run,
+) -> Result<Option<String>, Stopped> {
+    log!(
+        run,
+        "[install] Running the firmware's updater on {}.",
+        job.upd_path.display()
+    );
+    let runner = cdj3k_emu_runtime::QemuGuestRunner::default();
+    let result = cdj3k_emu_firmware::install(
+        &Install {
+            update: &job.upd_path,
+            key: job.key.as_ref(),
+            emmc,
+            emmc_index: job.model.spec().emmc_index,
+            serial,
+            kernel,
+            bootstrap,
+            work_dir,
+            runner: &runner,
+        },
+        initramfs_out,
+        &|line| log!(run, "[install] {line}"),
+    );
+    if let Err(InstallError::NoKey) = result {
+        let message = "The key does not open this update file.".to_string();
+        log!(run, "[install] {message}");
+        run.set(ProvisionStep::Error(message));
+        return Err(Stopped);
     }
+    let installed = run.check(result)?;
+    log!(
+        run,
+        "[install] Installed release {}.",
+        installed.release.as_deref().unwrap_or("(unknown)")
+    );
+    Ok(installed.release)
 }
 
 fn install_kernel(kernel_src: &Path, kernel_out: &Path, run: &Run) -> Result<(), Stopped> {
@@ -327,54 +320,6 @@ fn install_kernel(kernel_src: &Path, kernel_out: &Path, run: &Run) -> Result<(),
             .map_err(|e| std::io::Error::other(format!("could not copy Image: {e}"))),
     )?;
     log!(run, "[kernel] Installed the kernel.");
-    Ok(())
-}
-
-/// Unpacks the Pioneer initramfs to `initramfs_orig`. A model with
-/// images/boot.img ships it as that image's ramdisk. The others embed it in
-/// their kernel, which is extracted to a temporary file only to unpack the
-/// initramfs; the slot does not boot that kernel.
-fn extract_initramfs(
-    iso: &Path,
-    out_dir: &Path,
-    initramfs_orig: &Path,
-    run: &Run,
-) -> Result<(), Stopped> {
-    let from_boot_img = run.check(
-        cdj3k_emu_firmware::extract_boot_ramdisk(iso, initramfs_orig)
-            .map_err(|e| std::io::Error::other(format!("{e}"))),
-    )?;
-    if from_boot_img {
-        log!(
-            run,
-            "[initramfs] Extracted the boot.img ramdisk to {}.",
-            initramfs_orig.display()
-        );
-    } else {
-        let pioneer_kernel_tmp = out_dir.join("Image.pioneer.tmp");
-        log!(
-            run,
-            "[initramfs] Extracting the Pioneer kernel, which holds the initramfs, to {}.",
-            pioneer_kernel_tmp.display()
-        );
-        run.check(
-            cdj3k_emu_firmware::extract_kernel(iso, &pioneer_kernel_tmp, |msg| {
-                log!(run, "{}", msg)
-            })
-            .map_err(|e| std::io::Error::other(format!("{e}"))),
-        )?;
-        log!(
-            run,
-            "[initramfs] Extracting the initramfs from the Pioneer kernel to {}.",
-            initramfs_orig.display()
-        );
-        run.check(
-            cdj3k_emu_firmware::extract_initramfs(&pioneer_kernel_tmp, initramfs_orig)
-                .map_err(|e| std::io::Error::other(format!("{e:?}"))),
-        )?;
-        let _ = std::fs::remove_file(&pioneer_kernel_tmp);
-    }
-    log!(run, "[initramfs] Extracted the initramfs.");
     Ok(())
 }
 
@@ -432,10 +377,10 @@ fn patch_initramfs(patch: &Patch<'_>, ssh: bool, run: &Run) -> Result<(), Stoppe
     Ok(())
 }
 
-/// Returns the SoC serial for the new eMMC. `genkey_pr` hashes it into the
-/// cabinet passphrase, [`stage_cabinet`] keys the cabinet for it, and the
-/// install records it. `CDJ3K_SOC_SERIAL` pins the serial of a particular
-/// deck, so that a cabinet taken from that deck opens.
+/// Returns the SoC serial for the new installation. The guest reports it in
+/// `/proc/cpuinfo`, and `genkey_pr` hashes it into the cabinet passphrase, so
+/// the install guest and every later boot use the same serial.
+/// `CDJ3K_SOC_SERIAL` pins the serial of a particular deck.
 fn soc_serial(run: &Run) -> Result<String, Stopped> {
     match std::env::var("CDJ3K_SOC_SERIAL") {
         Ok(pinned) => run.check(cdj3k_emu_storage::InstanceSettings::parse_soc_serial(
@@ -445,116 +390,14 @@ fn soc_serial(run: &Run) -> Result<String, Stopped> {
     }
 }
 
-/// cabinet.img holds the Widevine keys and the Device Library Plus key file.
-/// The deck's updater copies it onto the settings partition, where
-/// apl_start.sh opens it on every boot (`genkey_pr | initoptenv`). This
-/// function stages it in a partition the emulator does not boot from, for
-/// guest patch 14.
-///
-/// The firmware's own image is keyed for the factory passphrase that
-/// genkey_pb computes from the model and images.tar.gz, or from app.hash. A
-/// keyslot for this slot's serial is added to it.
-fn stage_cabinet(iso: &Path, model: Model, serial: &str, run: &Run) -> Option<Vec<u8>> {
-    let mut cabinet = read_cabinet(iso, run);
-    if let Some(bytes) = cabinet.as_mut() {
-        key_cabinet(bytes, iso, model, serial, run);
-    }
-    match &cabinet {
-        Some(b) => log!(run, "[cabinet] Staging {} MiB.", b.len() / 1_048_576),
-        None => log!(run, "[cabinet] There is no cabinet to stage."),
-    }
-    cabinet
-}
-
-/// The firmware's cabinet.img, or the file that CDJ3K_CABINET_IMG names, such
-/// as a cabinet taken from a real deck.
-fn read_cabinet(iso: &Path, run: &Run) -> Option<Vec<u8>> {
-    let Some(path) = std::env::var_os("CDJ3K_CABINET_IMG") else {
-        return cdj3k_emu_firmware::read_cabinet_image(iso);
-    };
-    let path = std::path::PathBuf::from(path);
-    match std::fs::read(&path) {
-        Ok(bytes) if bytes.starts_with(b"LUKS\xba\xbe") => {
-            log!(
-                run,
-                "[cabinet] Using {} ({} MiB).",
-                path.display(),
-                bytes.len() / 1_048_576
-            );
-            Some(bytes)
-        }
-        Ok(_) => {
-            log!(
-                run,
-                "[cabinet] {} is not a LUKS container; skipping it.",
-                path.display()
-            );
-            None
-        }
-        Err(e) => {
-            log!(
-                run,
-                "[cabinet] Could not read {}: {e}; skipping it.",
-                path.display()
-            );
-            None
-        }
-    }
-}
-
-/// Give the container a keyslot that this slot can open. The firmware ships
-/// it keyed for the factory passphrase, which genkey_pb computes from the
-/// model and this ISO's images.tar.gz or app.hash. Opening that keyslot
-/// recovers the master key that every cabinet of the model shares, and a
-/// keyslot for this unit's serial is added with it. A container that no
-/// factory keyslot opens, such as a cabinet from another source or another
-/// firmware version, is staged unchanged.
-fn key_cabinet(bytes: &mut [u8], iso: &Path, model: Model, serial: &str, run: &Run) {
-    let model_env = model.spec().model_env;
-    let vendor = cdj3k_emu_firmware::read_cabinet_seed(iso)
-        .map(|seed| cdj3k_emu_firmware::vendor_passphrase(model_env, &seed));
-    match (
-        vendor,
-        cdj3k_emu_firmware::cabinet_passphrase(model_env, serial),
-    ) {
-        (Some(vendor), Ok(unit)) => match cdj3k_emu_firmware::add_keyslot(bytes, &vendor, &unit) {
-            Ok(slot) => log!(run, "[cabinet] Added keyslot {slot} for {serial}."),
-            Err(e) => log!(
-                run,
-                "[cabinet] Could not add a keyslot for this slot ({e}); staging the cabinet unchanged."
-            ),
-        },
-        (None, _) => {
-            log!(
-                run,
-                "[cabinet] The firmware has no images.tar.gz or app.hash to derive the key from; staging the cabinet unchanged."
-            )
-        }
-        (_, Err(e)) => {
-            log!(
-                run,
-                "[cabinet] Could not derive a passphrase for this slot ({e}); staging the cabinet unchanged."
-            )
-        }
-    }
-}
-
-fn create_emmc(
-    job: &Job,
-    path: PathBuf,
-    firmware: FirmwareInfo,
-    cabinet: Option<Vec<u8>>,
-    run: &Run,
-) -> Result<(), Stopped> {
-    log!(run, "[emmc] Provisioning {}.", path.display());
+fn create_emmc(job: &Job, path: PathBuf, run: &Run) -> Result<(), Stopped> {
+    log!(run, "[emmc] Creating {}.", path.display());
     let cfg = cdj3k_emu_storage::EmmcConfig {
         path,
         instance_id: job.instance,
         model: job.model,
-        firmware,
-        cabinet,
     };
     run.check(cdj3k_emu_storage::provision_emmc(&cfg))?;
-    log!(run, "[emmc] Provisioned the eMMC.");
+    log!(run, "[emmc] Created a blank eMMC.");
     Ok(())
 }

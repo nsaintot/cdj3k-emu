@@ -13,6 +13,7 @@
 #   virtio_snd.ko      - the project's virtio-sound PCM driver
 #   udev_usb1.ko       - Pioneer's media event channels in /proc
 #   dummy_drv.so       - the Xorg dummy video driver (headless mode)
+#   bootstrap.cpio.gz  - the root file system of the install guest
 #   deck_shim.so       - the LD_PRELOAD shim (core/ and per-model code)
 #   subucom_forwarder_aarch64, subucom_live_aarch64, cfgd_aarch64,
 #   pc_link_bridge_aarch64, devd_aarch64
@@ -20,6 +21,7 @@
 #
 # Outputs:
 #   build/Image
+#   build/bootstrap.cpio.gz
 #   build/initramfs-patched.cpio.gz
 #
 # --artifacts-only stops after the Docker build: build/Image, build/docker-out/
@@ -111,6 +113,8 @@ echo ""
 
 cp "$DOCKER_OUT/Image" "$REPO_ROOT/build/Image"
 echo "  ✓  Copied Image to build/Image"
+cp "$DOCKER_OUT/bootstrap.cpio.gz" "$REPO_ROOT/build/bootstrap.cpio.gz"
+echo "  ✓  Copied bootstrap.cpio.gz to build/bootstrap.cpio.gz"
 
 # Save the tools to guest/out/ for the packaging stagers.
 mkdir -p "$REPO_ROOT/guest/out"

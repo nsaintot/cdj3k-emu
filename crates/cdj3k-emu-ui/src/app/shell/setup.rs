@@ -166,8 +166,8 @@ impl CdjShell {
     fn draw_install_step(&mut self, ui: &mut egui::Ui, closed: &Arc<AtomicBool>) {
         let model = self.wizard.model;
         let sub = format!(
-            "Decrypt the {model} .UPD (or take its decrypted .iso), patch the \
-             kernel and initramfs, and provision an eMMC image."
+            "Install the {model} .UPD (or its decrypted .iso) with the \
+             firmware's own updater, then patch the initramfs."
         );
         let body = draw_header(
             ui,

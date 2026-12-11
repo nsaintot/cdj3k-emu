@@ -358,6 +358,17 @@ else
     exit 1
 fi
 
+# bootstrap.cpio.gz is the root file system of the guest that installs firmware.
+BOOTSTRAP="$REPO_ROOT/build/bootstrap.cpio.gz"
+if [[ -f "$BOOTSTRAP" ]]; then
+    cp "$BOOTSTRAP" "$RES_DIR/bootstrap.cpio.gz"
+    echo "     bundled bootstrap.cpio.gz"
+else
+    echo "ERROR: bootstrap.cpio.gz was not found at $BOOTSTRAP."
+    echo "       Build it first with ./build.sh."
+    exit 1
+fi
+
 # The updater replaces a release bundle from the release's .dmg. A development build
 # carries no marker and is not updated.
 if [[ $NATIVE -eq 0 ]]; then

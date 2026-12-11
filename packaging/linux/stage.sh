@@ -10,7 +10,7 @@
 #   <prefix>/bin/        cdj3k-emu, qemu-system-aarch64, qemu-img
 #   <prefix>/lib/        the vendored dependency graph ($ORIGIN)
 #   <prefix>/share/cdj3k-emu/
-#                        Image, patch/, tools/
+#                        Image, bootstrap.cpio.gz, patch/, tools/
 #
 # The binary finds all of it relative to itself, so the prefix can move.
 #
@@ -141,6 +141,11 @@ if [[ ! -f "$REPO_ROOT/build/Image" ]]; then
     exit 1
 fi
 install -m 0644 "$REPO_ROOT/build/Image" "$SHARE/Image"
+if [[ ! -f "$REPO_ROOT/build/bootstrap.cpio.gz" ]]; then
+    echo "ERROR: build/bootstrap.cpio.gz was not found. Run ./build.sh." >&2
+    exit 1
+fi
+install -m 0644 "$REPO_ROOT/build/bootstrap.cpio.gz" "$SHARE/bootstrap.cpio.gz"
 
 # ── Desktop integration ───────────────────────────────────────────────────────
 # These are the only files outside the prefix: a launcher on $PATH, a menu

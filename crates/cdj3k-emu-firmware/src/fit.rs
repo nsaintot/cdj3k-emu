@@ -8,7 +8,7 @@
 
 use sha2::{Digest, Sha256};
 
-use crate::extract::ExtractError;
+use crate::error::ExtractError;
 
 const FDT_MAGIC: u32 = 0xd00d_feed;
 const FDT_BEGIN_NODE: u32 = 1;
@@ -44,7 +44,7 @@ pub fn image<'a>(fit: &'a [u8], name: &str) -> Result<&'a [u8], ExtractError> {
         start
             .checked_add(size)
             .and_then(|end| fit.get(start..end))
-            .ok_or(ExtractError::BadIso(
+            .ok_or(ExtractError::Malformed(
                 "FIT image data runs past the end of the file",
             ))?
     };
@@ -61,13 +61,15 @@ pub fn image<'a>(fit: &'a [u8], name: &str) -> Result<&'a [u8], ExtractError> {
         .find_map(|child| tree.prop(child, "value"))
         .ok_or_else(|| missing(&node, "sha256 hash node"))?;
     if Sha256::digest(data).as_slice() != want {
-        return Err(ExtractError::BadIso("FIT image does not match its sha256"));
+        return Err(ExtractError::Malformed(
+            "FIT image does not match its sha256",
+        ));
     }
     Ok(data)
 }
 
 fn missing(node: &str, prop: &str) -> ExtractError {
-    ExtractError::FileNotFound(format!("{node} has no {prop}"))
+    ExtractError::Missing(format!("{node} has no {prop}"))
 }
 
 /// Every property of the tree, keyed by its node's path.
@@ -78,7 +80,7 @@ struct Tree<'a> {
 
 impl<'a> Tree<'a> {
     fn parse(fit: &'a [u8]) -> Result<Self, ExtractError> {
-        let bad = ExtractError::BadIso("not a flattened device tree");
+        let bad = ExtractError::Malformed("not a flattened device tree");
         let word = |at: usize| -> Option<u32> {
             Some(u32::from_be_bytes(fit.get(at..at + 4)?.try_into().ok()?))
         };
@@ -88,14 +90,14 @@ impl<'a> Tree<'a> {
         let header = |at: usize| {
             word(at)
                 .map(|w| w as usize)
-                .ok_or(ExtractError::BadIso("the FDT header is truncated"))
+                .ok_or(ExtractError::Malformed("the FDT header is truncated"))
         };
         let total_size = header(4)?;
         let struct_off = header(8)?;
         let strings_off = header(12)?;
         let strings =
             fit.get(strings_off..total_size.min(fit.len()))
-                .ok_or(ExtractError::BadIso(
+                .ok_or(ExtractError::Malformed(
                     "the FDT strings block is out of range",
                 ))?;
         let cstr = |b: &'a [u8]| -> &'a str {
@@ -107,7 +109,8 @@ impl<'a> Tree<'a> {
         let mut props = Vec::new();
         let mut at = struct_off;
         loop {
-            let token = word(at).ok_or(ExtractError::BadIso("FDT structure runs past the file"))?;
+            let token =
+                word(at).ok_or(ExtractError::Malformed("FDT structure runs past the file"))?;
             at += 4;
             match token {
                 FDT_BEGIN_NODE => {
@@ -123,7 +126,7 @@ impl<'a> Tree<'a> {
                     at += 8;
                     let value = fit
                         .get(at..at + len)
-                        .ok_or(ExtractError::BadIso("FDT property runs past the file"))?;
+                        .ok_or(ExtractError::Malformed("FDT property runs past the file"))?;
                     let name = cstr(strings.get(name_off..).unwrap_or_default());
                     // The root node's name is empty, so the path starts "/".
                     let node = if path.len() <= 1 {
@@ -136,7 +139,7 @@ impl<'a> Tree<'a> {
                 }
                 FDT_NOP => {}
                 FDT_END => break,
-                _ => return Err(ExtractError::BadIso("the FDT has an unknown token")),
+                _ => return Err(ExtractError::Malformed("the FDT has an unknown token")),
             }
         }
         Ok(Self { total_size, props })
@@ -163,12 +166,17 @@ impl<'a> Tree<'a> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Builds a FIT with external data that holds a hashed `/images/ramdisk`.
     /// The hash node is named `hash_node`; an empty name leaves it out.
-    fn fit_with(payload: &[u8], hash: [u8; 32], offset_style: bool, hash_node: &str) -> Vec<u8> {
+    pub(crate) fn fit_with(
+        payload: &[u8],
+        hash: [u8; 32],
+        offset_style: bool,
+        hash_node: &str,
+    ) -> Vec<u8> {
         let mut strings = Vec::new();
         let mut name = |s: &str| {
             let off = strings.len() as u32;
@@ -176,13 +184,11 @@ mod tests {
             strings.push(0);
             off
         };
-        let (n_size, n_pos, n_off, n_algo, n_value) = (
-            name("data-size"),
-            name("data-position"),
-            name("data-offset"),
-            name("algo"),
-            name("value"),
-        );
+        let n_size = name("data-size");
+        let n_pos = name("data-position");
+        let n_off = name("data-offset");
+        let n_algo = name("algo");
+        let n_value = name("value");
 
         let mut st = Vec::new();
         let begin = |st: &mut Vec<u8>, n: &str| {
@@ -272,7 +278,7 @@ mod tests {
         assert!(image(&fit_with(payload, [0; 32], false, "hash-1"), "ramdisk").is_err());
         assert!(matches!(
             image(&fit_with(payload, hash, false, ""), "ramdisk"),
-            Err(ExtractError::FileNotFound(_))
+            Err(ExtractError::Missing(_))
         ));
     }
 
@@ -282,7 +288,7 @@ mod tests {
         let fit = fit_with(payload, Sha256::digest(payload).into(), false, "hash");
         assert!(matches!(
             image(&fit, "kernel"),
-            Err(ExtractError::FileNotFound(_))
+            Err(ExtractError::Missing(_))
         ));
         assert!(image(b"not a tree at all", "ramdisk").is_err());
     }

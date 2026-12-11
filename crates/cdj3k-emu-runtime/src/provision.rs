@@ -1,25 +1,33 @@
-//! Booting the short-lived guest that provisions the initramfs.
+//! Booting the short-lived guests that install firmware.
 //!
-//! `cdj3k-emu-firmware` describes the provisioning boot but cannot start it,
-//! because QEMU is part of this crate. This module provides the
-//! [`GuestRunner`] that the firmware crate needs.
+//! `cdj3k-emu-firmware` describes two boots but cannot start them, because
+//! QEMU is part of this crate. This module provides the runners it needs:
 //!
-//! The boot differs from a player launch: it has no displays, sockets, audio
-//! or networking. It unpacks an initramfs that carries the patch
-//! scripts, runs them, writes the result to a scratch disk and powers off.
+//! - [`InstallRunner`]: the install guest runs the firmware's own updater
+//!   against the slot's blank eMMC and hands back the installed kernel.
+//! - [`GuestRunner`]: the provisioning guest patches the initramfs and hands
+//!   back the result on a scratch disk.
+//!
+//! Both boots differ from a player launch: they have no displays, sockets,
+//! audio or networking, and power off when done.
 
 use std::path::Path;
+use std::time::Duration;
 
-use cdj3k_emu_firmware::GuestRunner;
+use cdj3k_emu_firmware::{GuestRunner, InstallDisks, InstallRunner};
 use cdj3k_emu_platform::host::{self, Accelerator};
 
-/// How long to wait before assuming the guest will never power off.
-///
-/// The timeout is generous because the work is slow under TCG: the guest
+/// How long to wait before assuming the provisioning guest will never power
+/// off. The timeout is generous because the work is slow under TCG: the guest
 /// unpacks a 150 MiB initramfs, runs the patch set and tars the result.
-const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+const PROVISION_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// Boots the provisioning guest with the emulator's own QEMU.
+/// How long to wait for the install guest. The updater takes about a minute
+/// with a hypervisor; under TCG it decrypts and writes the package many times
+/// slower.
+const INSTALL_TIMEOUT: Duration = Duration::from_secs(3600);
+
+/// Boots the install and provisioning guests with the emulator's own QEMU.
 pub struct QemuGuestRunner {
     /// The accelerators to try, fastest first. Software emulation follows
     /// them.
@@ -43,14 +51,47 @@ impl Default for QemuGuestRunner {
 
 impl GuestRunner for QemuGuestRunner {
     fn run(&self, kernel: &Path, initramfs: &Path, scratch: &Path) -> Result<(), String> {
-        // QEMU exits when it cannot get the requested acceleration, so this
-        // loop tries each rung in turn. A shipped build has the entitlement
-        // and stops on the first rung.
+        let output = self.run_on_ladder(
+            PROVISION_TIMEOUT,
+            |accel| provisioning_argv(accel, kernel, initramfs, scratch, self.ssh),
+            &|_| {},
+        )?;
+        cdj3k_emu_firmware::initramfs_guest::guest_outcome(&output)
+            .map_err(|why| format!("{why}:\n{}", tail(&output, 20)))
+    }
+}
+
+impl InstallRunner for QemuGuestRunner {
+    fn run_install(
+        &self,
+        kernel: &Path,
+        initramfs: &Path,
+        disks: &InstallDisks,
+        cmdline: &str,
+        on_line: &dyn Fn(&str),
+    ) -> Result<String, String> {
+        self.run_on_ladder(
+            INSTALL_TIMEOUT,
+            |accel| install_argv(accel, kernel, initramfs, disks, cmdline),
+            on_line,
+        )
+    }
+}
+
+impl QemuGuestRunner {
+    /// Runs the guest on each rung of the ladder until QEMU accepts one, and
+    /// returns its output. QEMU exits when it cannot get the requested
+    /// acceleration. A shipped build has the entitlement and stops on the
+    /// first rung.
+    fn run_on_ladder(
+        &self,
+        timeout: Duration,
+        argv: impl Fn(Option<Accelerator>) -> Vec<String>,
+        on_line: &dyn Fn(&str),
+    ) -> Result<String, String> {
         let mut output = String::new();
         for accel in self.ladder() {
-            output = spawn_qemu(&provisioning_argv(
-                accel, kernel, initramfs, scratch, self.ssh,
-            ))?;
+            output = spawn_qemu(&argv(accel), timeout, on_line)?;
             match refused(&output) {
                 Some(reason) => eprintln!(
                     "[provision] {accel:?} is unavailable ({reason}); trying the next accelerator."
@@ -58,13 +99,9 @@ impl GuestRunner for QemuGuestRunner {
                 None => break,
             }
         }
-
-        cdj3k_emu_firmware::initramfs_guest::guest_outcome(&output)
-            .map_err(|why| format!("{why}:\n{}", tail(&output, 20)))
+        Ok(output)
     }
-}
 
-impl QemuGuestRunner {
     /// The rungs to try: each accelerator, then software emulation (`None`).
     fn ladder(&self) -> Vec<Option<Accelerator>> {
         self.accelerators
@@ -99,9 +136,6 @@ fn refused(output: &str) -> Option<&'static str> {
 }
 
 /// The QEMU command line for a provisioning boot.
-///
-/// `argv[0]` is the program name the in-process QEMU expects, matching
-/// [`crate::config::QemuConfig::build_argv`].
 fn provisioning_argv(
     accel: Option<Accelerator>,
     kernel: &Path,
@@ -109,6 +143,70 @@ fn provisioning_argv(
     scratch: &Path,
     ssh: bool,
 ) -> Vec<String> {
+    let mut args = base_argv(accel, kernel, initramfs);
+    args.extend([
+        // Attach the disk over MMIO: `if=virtio` would build a virtio-blk-pci,
+        // which needs a PXE romfile that the bundled QEMU does not carry. The
+        // player attaches its disks the same way.
+        //
+        // The guest sees the disk as mmcblk1, because the kernel renames
+        // virtio-blk devices so that the firmware finds its eMMC.
+        "-drive".into(),
+        format!("file={},format=raw,if=none,id=handback", scratch.display()),
+        "-device".into(),
+        "virtio-blk-device,drive=handback".into(),
+        "-append".into(),
+        format!(
+            "root=/dev/ram0 rdinit=/cdj3k-init console=ttyAMA0 loglevel=4 panic=5{}",
+            if ssh { " cdj3k.ssh=1" } else { "" }
+        ),
+    ]);
+    args
+}
+
+/// The QEMU command line for an install boot.
+///
+/// The disks are attached in the order [`InstallDisks`] lists them. The
+/// guest kernel names them in reverse: the eMMC, created last, becomes
+/// `mmcblkN` (`virtio_blk.emmc_index` in `cmdline`), the update file
+/// `sdb`, the scratch disk `vdc` and the handback disk `vdd`.
+fn install_argv(
+    accel: Option<Accelerator>,
+    kernel: &Path,
+    initramfs: &Path,
+    disks: &InstallDisks,
+    cmdline: &str,
+) -> Vec<String> {
+    let mut args = base_argv(accel, kernel, initramfs);
+    let drives = [
+        (disks.handback, "raw", "handback", ""),
+        (disks.scratch, "raw", "scratch", ""),
+        (disks.update, "raw", "update", ",readonly=on"),
+        (disks.emmc, "qcow2", "emmc", ""),
+    ];
+    for (path, format, id, extra) in drives {
+        args.extend([
+            "-drive".into(),
+            format!(
+                "file={},format={format},if=none,id={id}{extra}",
+                path.display()
+            ),
+            "-device".into(),
+            format!("virtio-blk-device,drive={id}"),
+        ]);
+    }
+    args.extend([
+        "-append".into(),
+        format!("console=ttyAMA0 loglevel=4 panic=5 {cmdline}"),
+    ]);
+    args
+}
+
+/// The machine, CPU and boot files that both guests share.
+///
+/// `argv[0]` is the program name the in-process QEMU expects, matching
+/// [`crate::config::QemuConfig::build_argv`].
+fn base_argv(accel: Option<Accelerator>, kernel: &Path, initramfs: &Path) -> Vec<String> {
     let mut args: Vec<String> = vec![
         "cdj3k-emu-qemu".into(),
         "-machine".into(),
@@ -142,30 +240,19 @@ fn provisioning_argv(
         kernel.display().to_string(),
         "-initrd".into(),
         initramfs.display().to_string(),
-        // Attach the disk over MMIO: `if=virtio` would build a virtio-blk-pci,
-        // which needs a PXE romfile that the bundled QEMU does not carry. The
-        // player attaches its disks the same way.
-        //
-        // The guest sees the disk as mmcblk1, because the kernel renames
-        // virtio-blk devices so that the firmware finds its eMMC.
-        "-drive".into(),
-        format!("file={},format=raw,if=none,id=handback", scratch.display()),
-        "-device".into(),
-        "virtio-blk-device,drive=handback".into(),
-        "-append".into(),
-        format!(
-            "root=/dev/ram0 rdinit=/cdj3k-init console=ttyAMA0 loglevel=4 panic=5{}",
-            if ssh { " cdj3k.ssh=1" } else { "" }
-        ),
     ]);
     args
 }
 
-/// Run QEMU to completion and return everything it printed.
+/// Runs QEMU to its exit and returns its output: stdout then stderr.
 ///
-/// The pipes are read while QEMU runs: the guest console is on stdout, and a
-/// full pipe would stop QEMU mid-boot.
-fn spawn_qemu(argv: &[String]) -> Result<String, String> {
+/// Each stdout line goes to `on_line` on the calling thread as it arrives. The
+/// pipes are read while QEMU runs, because a full pipe would stop it mid-boot.
+fn spawn_qemu(
+    argv: &[String],
+    timeout: Duration,
+    on_line: &dyn Fn(&str),
+) -> Result<String, String> {
     let mut cmd = crate::qemu_exec::qemu_command(None)
         .map_err(|e| format!("could not locate QEMU: {e}"))?
         .with_argv(argv);
@@ -174,34 +261,58 @@ fn spawn_qemu(argv: &[String]) -> Result<String, String> {
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
-        .map_err(|e| format!("could not start the provisioning guest: {e}"))?;
+        .map_err(|e| format!("could not start the guest: {e}"))?;
 
     crate::process::adopt(child.id());
-    let stdout = drain(child.stdout.take());
+    let (lines, received) = std::sync::mpsc::channel();
+    let stdout = drain_lines(child.stdout.take(), lines);
     let stderr = drain(child.stderr.take());
     let started = std::time::Instant::now();
     loop {
         match child.try_wait() {
             Ok(Some(_)) => break,
             Ok(None) => {
-                if started.elapsed() > TIMEOUT {
+                if started.elapsed() > timeout {
                     let _ = child.kill();
                     let _ = child.wait();
                     return Err(format!(
-                        "the provisioning guest did not finish within {} s",
-                        TIMEOUT.as_secs()
+                        "the guest did not finish within {} s",
+                        timeout.as_secs()
                     ));
                 }
-                std::thread::sleep(std::time::Duration::from_millis(200));
+                if let Ok(line) = received.recv_timeout(Duration::from_millis(200)) {
+                    on_line(&line);
+                    received.try_iter().for_each(|line| on_line(&line));
+                }
             }
-            Err(e) => return Err(format!("waiting for the provisioning guest failed: {e}")),
+            Err(e) => return Err(format!("waiting for the guest failed: {e}")),
         }
     }
-    Ok(format!(
-        "{}{}",
-        stdout.join().unwrap_or_default(),
-        stderr.join().unwrap_or_default()
-    ))
+    let stdout = stdout.join().unwrap_or_default();
+    received.try_iter().for_each(|line| on_line(&line));
+    Ok(format!("{stdout}{}", stderr.join().unwrap_or_default()))
+}
+
+/// Read `pipe` to its end on a thread of its own, sending each line to
+/// `lines` as well.
+fn drain_lines(
+    pipe: Option<impl std::io::Read + Send + 'static>,
+    lines: std::sync::mpsc::Sender<String>,
+) -> std::thread::JoinHandle<String> {
+    use std::io::BufRead;
+    std::thread::spawn(move || {
+        let mut all = String::new();
+        let Some(pipe) = pipe else { return all };
+        let mut reader = std::io::BufReader::new(pipe);
+        let mut bytes = Vec::new();
+        while matches!(reader.read_until(b'\n', &mut bytes), Ok(n) if n > 0) {
+            let line = String::from_utf8_lossy(&bytes);
+            all.push_str(&line);
+            let _ = lines.send(line.trim_end().to_string());
+            bytes.clear();
+        }
+        all
+    })
 }
 
 /// Read `pipe` to its end on a thread of its own.
@@ -242,6 +353,18 @@ mod tests {
             Path::new("/k/scratch.img"),
             false,
         )
+    }
+
+    #[test]
+    fn console_lines_arrive_one_by_one_and_whole() {
+        let (lines, received) = std::sync::mpsc::channel();
+        let pipe = std::io::Cursor::new(b"one\r\ntwo\nthree".to_vec());
+        let all = drain_lines(Some(pipe), lines).join().unwrap();
+        assert_eq!(all, "one\r\ntwo\nthree");
+        assert_eq!(
+            received.try_iter().collect::<Vec<_>>(),
+            ["one", "two", "three"]
+        );
     }
 
     #[test]
@@ -331,6 +454,58 @@ mod tests {
         let on = provisioning_argv(TCG, k, i, s, true);
         let append = on.iter().skip_while(|a| *a != "-append").nth(1).unwrap();
         assert!(append.ends_with(" cdj3k.ssh=1"), "{append}");
+    }
+
+    fn install(accel: Option<Accelerator>) -> Vec<String> {
+        install_argv(
+            accel,
+            Path::new("/k/Image"),
+            Path::new("/k/bootstrap.cpio.gz"),
+            &InstallDisks {
+                handback: Path::new("/w/handback.img"),
+                scratch: Path::new("/w/scratch.img"),
+                update: Path::new("/fw/CDJ3000Xv183.UPD"),
+                emmc: Path::new("/s/emmc.qcow2"),
+            },
+            "rdinit=/init cdj3k.serial=0123456789abcdef virtio_blk.emmc_index=1",
+        )
+    }
+
+    /// The guest names the disks by their order, so the eMMC goes last.
+    #[test]
+    fn the_install_disks_are_attached_in_the_order_the_guest_expects() {
+        let a = install(HVF);
+        let drives: Vec<&str> = a
+            .iter()
+            .zip(a.iter().skip(1))
+            .filter(|(flag, _)| *flag == "-drive")
+            .map(|(_, v)| v.as_str())
+            .collect();
+        assert_eq!(
+            drives,
+            [
+                "file=/w/handback.img,format=raw,if=none,id=handback",
+                "file=/w/scratch.img,format=raw,if=none,id=scratch",
+                "file=/fw/CDJ3000Xv183.UPD,format=raw,if=none,id=update,readonly=on",
+                "file=/s/emmc.qcow2,format=qcow2,if=none,id=emmc",
+            ]
+        );
+        assert!(a.join(" ").contains("virtio-blk-device,drive=emmc"));
+    }
+
+    #[test]
+    fn the_install_guest_boots_the_bootstrap_with_its_parameters() {
+        let a = install(HVF_GIC);
+        let initrd = a.iter().skip_while(|x| *x != "-initrd").nth(1).unwrap();
+        assert_eq!(initrd, "/k/bootstrap.cpio.gz");
+        let append = a.iter().skip_while(|x| *x != "-append").nth(1).unwrap();
+        assert_eq!(
+            append,
+            "console=ttyAMA0 loglevel=4 panic=5 rdinit=/init cdj3k.serial=0123456789abcdef virtio_blk.emmc_index=1"
+        );
+        let j = a.join(" ");
+        assert!(j.contains("-no-reboot") && j.contains("-nic none"), "{j}");
+        assert!(!j.contains("-display") && !j.contains("-audiodev"), "{j}");
     }
 
     #[test]

@@ -322,8 +322,6 @@ pub const SPEC: ModelSpec = ModelSpec {
     // The product UUID.
     model_env: "6516d11b-fad9-4f28-9a01-fd2af5e1ef40",
     emmc_index: 0,
-    // The CDJ-1500X's environment has no `rev_*` variable.
-    system_rev_env: None,
     // `CDJ1500Xv110.UPD`; the updater also takes `EP166v….UPD`.
     firmware_file_names: &["CDJ1500X", "EP166"],
     decks: 1,

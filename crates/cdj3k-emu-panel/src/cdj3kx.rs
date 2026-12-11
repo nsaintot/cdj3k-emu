@@ -106,7 +106,6 @@ pub const SPEC: ModelSpec = ModelSpec {
     touch: TouchSpace::ScreenPixels,
     model_env: "CDJ3000X",
     emmc_index: 1,
-    system_rev_env: Some("rev_system"),
     firmware_file_names: &["CDJ3000X"],
     decks: 1,
     miso: &Miso,

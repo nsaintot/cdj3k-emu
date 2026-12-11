@@ -113,25 +113,29 @@ CDJ-3000, CDJ-3000X and XDJ-AZ:
 | 1 | 4 MiB | bootloader | raw | U-Boot binary slot, holding the U-Boot env (see below) |
 | 2 | 4 MiB | trustfirmware | raw | ARM TF-A (BL3X) |
 | 3 | 4 MiB | resource | raw | Rockchip resource blob (RSCE) |
-| 4 | 128 MiB | recovery | raw | Recovery firmware slot (FAT32 on the deck). Holds the staged `cabinet.img` (see below) |
-| 5 | 256 MiB | firmware-a | raw | App firmware slot A |
-| 6 | 256 MiB | firmware-b | raw | App firmware slot B |
-| 7 | 64 MiB | settings | (ext4) | `/home/root/settings`, formatted by the guest on first boot |
-| 8 | ~28.4 GiB | userdata | (ext4) | `/mnt`, the rekordbox cache, formatted by the guest on first boot |
+| 4 | 128 MiB | recovery | FAT32 | Recovery firmware |
+| 5 | 256 MiB | firmware-a | FAT32 | App firmware A (`Image`) |
+| 6 | 256 MiB | firmware-b | FAT32 | App firmware B (`Image`) |
+| 7 | 64 MiB | settings | ext4 | `/home/root/settings`, with `cabinet.img` |
+| 8 | ~28.4 GiB | userdata | ext4 | `/mnt`, the rekordbox cache |
 
 CDJ-1500X, as its `emmc-fs.sh` lists the partitions:
 
 | # | Size | Name | FS | Purpose |
 |---|---|---|---|---|
 | 1 | 4 MiB | uboot | raw | U-Boot, holding the U-Boot env |
-| 2 | 256 MiB | boota | raw | Boot slot A |
-| 3 | 256 MiB | bootb | raw | Boot slot B. Holds the staged `cabinet.img` |
-| 4 | 64 MiB | setting | (ext4) | `/home/root/settings` |
-| 5 | 512 MiB | update | (ext4) | `/home/root/update` |
-| 6 | rest | reserve | (ext4) | `/mnt` |
+| 2 | 256 MiB | boota | raw | Boot slot A (FIT `boot.img`) |
+| 3 | 256 MiB | bootb | raw | Boot slot B (FIT `boot.img`) |
+| 4 | 64 MiB | setting | ext4 | `/home/root/settings`, with `cabinet.img` |
+| 5 | 512 MiB | update | ext4 | `/home/root/update` |
+| 6 | rest | reserve | ext4 | `/mnt` |
 
-All partitions are 1 MiB-aligned; the backup GPT sits at the end of the disk
+The first partition starts at 8 MiB, as on the deck: the updater writes the
+loader raw from sector 64, and the U-Boot environment sits at 0x3f8000. The
+others are 1 MiB-aligned; the backup GPT sits at the end of the disk
 (`gpt.rs`). Every entry has the Linux filesystem data partition type GUID.
+`provision_emmc` writes only the GPT and the environment; the install guest
+makes the file systems and the firmware's updater fills them.
 
 ### U-Boot environment block
 
@@ -139,79 +143,51 @@ A valid U-Boot env image is written where `/etc/fw_env.config` in the
 firmware places it (`emmc::UBOOT_ENV_OFFSET`, `UBOOT_ENV_SIZE`). It holds a
 CRC32-LE of the rest, then NUL-separated `key=value` pairs (`emmc::uboot_vars`).
 
-- On the CDJ-3000, CDJ-3000X and XDJ-AZ the variables include `bootcmd_emmc`,
-  `bootargs_emmc`, `kernel_addr_r`, `fdt_addr_r`, the per-instance
-  `serial_number` (`DJMP{instance_id:06}EH`) and firmware metadata read from
-  the .UPD ISO: the `miniloader` MD5, `release`, `rev_apl` and the system
-  revision under the model's `system_rev_env` (`rev_kernel` on the CDJ-3000,
-  `rev_system` on the CDJ-3000X and XDJ-AZ, as each deck's updater writes it).
+The image starts with a factory environment; the firmware's updater adds the
+rest during the install.
+
+- On the CDJ-3000, CDJ-3000X and XDJ-AZ the factory variables include
+  `bootcmd_emmc`, `bootargs_emmc`, `kernel_addr_r`, `fdt_addr_r`, `model`
+  and the per-instance `serial_number` (`DJMP{instance_id:06}EH`). The
+  updater writes `release`, `rev_apl`, the system revision (`rev_kernel` on
+  the CDJ-3000, `rev_system` on the CDJ-3000X and XDJ-AZ), `miniloader`,
+  `kernel_bank` and `part`.
 - On the CDJ-1500X the variables are those of a real unit: its product UUID as
-  `model`, `model_name` and the RK3568 board. There is no release or revision,
-  because its scripts read them from the rootfs.
+  `model`, `model_name` and the RK3568 board. The updater sets
+  `kernel_bank`. There is no release or revision, because its scripts read
+  them from the rootfs.
 
 ### Cabinet image
 
-`images/cabinet.img` is a LUKS container holding the Widevine keys and the
-Device Library Plus key file (`cabinet/encryption/lsdk.dat`). On the deck the
-vendor updater mounts p7 and copies it to `/home/root/settings/cabinet.img`;
-`apl_start.sh` opens it on every boot with `genkey_pr | initoptenv`, deriving
-the passphrase from the U-Boot `model` and the `/proc/cpuinfo` Serial (see the
-SoC serial section below).
+`cabinet.img` is a LUKS container holding the Widevine keys and the Device
+Library Plus key file (`cabinet/encryption/lsdk.dat`). The package ships it
+keyed for a factory passphrase; during the install the updater's `update_env`
+copies it to the settings partition and adds a keyslot for this slot's serial.
+`apl_start.sh` opens it on every boot with `genkey_pr | initoptenv`.
 
-The emulator cannot write ext4 from the host, so the install stages the image
-raw behind a small ASCII header naming its size (`emmc::stage_cabinet`), in a
-partition nothing boots from: recovery (p4) on the RK3399 decks, boot slot B
-(p3) on the CDJ-1500X. Guest patch 14 copies it onto the settings partition
-once `emmc-fs.sh` has formatted and mounted it and before the app starts. An
-existing `cabinet.img` of the staged size that opens as LUKS is kept, so the
-copy survives later boots; a truncated or foreign one is replaced.
+The passphrase is `sha512hex((model + serial) x (N+1))`, where `model` is the
+U-Boot variable, `serial` is the `/proc/cpuinfo` value and `N` is `strtol` of
+the serial's last two hex digits. It opens only for that serial (see
+[SoC serial](#soc-serial)).
 
-The deck derives the passphrase as `sha512hex((model + serial) x (N+1))`,
-where `model` is the U-Boot variable, `serial` is the `/proc/cpuinfo` value and
-`N` is `strtol` of the serial's last two hex digits. `genkey_pr` prints it and
-`initoptenv` feeds it to `cryptsetup open`. Nothing re-keys the container at
-boot, so the container has to carry a keyslot for the slot's own serial before
-it is staged.
+The updater installs the cabinet only when `/lib/firmware` holds `genkey_pb`
+and `genkey_pr`. A deck has them from its recovery partition. CDJ-3000X 1.41
+and older packages ship neither, so the install guest supplies them:
 
-#### Keying the container for the slot
-
-Every cabinet of a model descends from the container its firmware ships: each
-has the same UUID and master key, and a different keyslot. The shipped keyslot
-opens with the factory passphrase that `genkey_pb` computes,
-`sha512hex(model_env + sha512hex(seed))` (`vendor_passphrase`). The seed is
-the package's `images/images.tar.gz` on the CDJ-3000X and XDJ-AZ, and its
-129-byte `images/app.hash` on the CDJ-1500X, which ships no tarball
-(`read_cabinet_seed`). The install therefore needs the seed from the same
-package. The install opens that slot to recover the master key, mints the slot's SoC serial, adds a keyslot for
-`sha512hex((model_env + serial) x (N+1))` (`cabinet_passphrase`), and stages
-the result (`luks/rekey.rs`, `add_keyslot`). Without a seed, or when no
-factory slot opens, the container is staged unkeyed.
-
-The master key is verified against the header's mk-digest before anything is
-written, so a container that no factory slot opens (from another deck family,
-or with another firmware's seed) is staged unchanged. Only the free slot's
-header entry and its reserved key-material region are written; the payload is
-not touched.
-
-Two environment variables are for working with a real deck's container:
-
-| Variable | Effect |
+| Generator | Source |
 |---|---|
-| `CDJ3K_CABINET_IMG=<file>` | Stage that LUKS container instead of the firmware's own. It still gets a keyslot for this slot. |
-| `CDJ3K_SOC_SERIAL=<16 hex>` | Pin the slot's SoC serial instead of minting one, so the guest reproduces a specific deck's passphrase. |
+| `genkey_pr` | `usr/sbin/genkey_pr` from the root file system inside the package's `images/images.tar.gz`, the binary that opens the cabinet at boot |
+| `genkey_pb` | a script printing `sha512hex(model + input)`; `update_env` passes `sha512hex(images/images.tar.gz)` on stdin, which gives the passphrase of the vendor container's first keyslot |
 
-The install logs `[serial] The SoC serial is <hex>.`, `[cabinet] Added
-keyslot <n> for <hex>.` and `[cabinet] Staging <n> MiB.`; the guest then logs
-`cabinet-install: <n> bytes -> /home/root/settings/cabinet.img` and
-`cabinet-tmp-cabinet.mount: Succeeded`. Zero `CipherElements` errors in the
-journal means the cabinet opened; eight means it stayed shut.
+The install log says `[install] the settings partition holds cabinet.img` or
+`[install] the package installed no cabinet.img`. Packages without a cabinet,
+such as CDJ-3000 3.64, run without Widevine and Device Library Plus.
 
-### First-boot formatting
+### File systems
 
-The ext4 partitions (p7 and p8; p4 to p6 on the CDJ-1500X) are left
-unformatted at provisioning time. On first boot the guest's `emmc-fs.sh`
-detects the blank superblock and runs `mkfs.ext4` on each, so the first boot
-is slower than later ones. The filesystems then persist across launches.
+The install guest formats every partition the updater mounts. A partition that
+is still blank at boot, such as one an updater does not use, is formatted by
+the guest's `emmc-fs.sh`.
 
 ### Slot index
 
@@ -441,13 +417,13 @@ original, so every process reads the same value. Every model gets it.
 
 The deck's `genkey_pr` derives the `cabinet.img` LUKS passphrase from the model
 and that serial, repeating the pair `strtol(last two digits, 16) + 1` times,
-so a serial ending in `00` repeats it once. Nothing re-keys the container at
-boot, so it opens only for the serial that the install keyed it for; changing
-the serial after an install locks `cabinet.img`. The serial is set once per
-install:
+so a serial ending in `00` repeats it once. The updater keys the container
+for the serial the install guest reports, and nothing re-keys it at boot, so
+changing the serial after an install locks `cabinet.img`. The serial is set
+once per install:
 
-- When the wizard creates a new eMMC, `InstanceSettings::mint_soc_serial`
-  mints one and the install records it.
+- `InstanceSettings::mint_soc_serial` mints one, which the install guest gets
+  as `cdj3k.serial` and the install records.
 - `CDJ3K_SOC_SERIAL` pins it to a real deck's serial instead.
 
 `screen_extended`, `jog_adjust` and `vinyl_speed` are a deck's own panel
@@ -472,50 +448,28 @@ the updater's settings (`update_auto_check`, `update_auto_install`,
 [Releases and updates](releases.md)). At startup, `prune_app_file()` removes
 every other key.
 
-Firmware metadata read from the .UPD ISO is stored in neither file. It goes
-into the U-Boot env block in the eMMC image at provisioning time.
+The release and revisions the updater records live in the U-Boot environment
+of the slot's eMMC.
 
 ---
 
 ## Firmware install path (short)
 
-The in-app firmware wizard (`crates/cdj3k-emu-ui/src/app/firmware_wizard.rs`)
-provisions one model in one slot. The model comes from the picker card or the
-running emulation. The wizard takes either:
+The firmware wizard (`crates/cdj3k-emu-ui/src/app/firmware_wizard.rs`)
+installs one model in one slot from a `.UPD` and its LUKS key file, which the
+user supplies and the project never ships, or from the ISO 9660 image inside
+a `.UPD`.
 
-- a `.UPD` file (Pioneer's LUKS1-encrypted firmware update) and a LUKS key
-  file, which the user supplies and the project never ships, **or**
-- the already-decrypted ISO 9660 payload of that `.UPD` (detected by its
-  `CD001` descriptor), which skips step 1 below.
-
-Pipeline:
-
-1. `cdj3k-emu-firmware::luks::decrypt_upd` parses the LUKS1 header, runs
-   PBKDF2 against each active key slot, AF-merges the recovered key material,
-   verifies the master-key digest and streams the plaintext ISO to a scratch
-   file. It supports `aes-cbc-essiv:sha256` and `aes-xts-plain64`.
-2. `extract::read_firmware_info` reads version metadata
-   (`IMAGES/RELEASE.TXT`, `APP.REV`, `SYSTEM.REV`, MD5 of
-   `MINILOADER.IMG`) into a `FirmwareInfo` struct.
-3. `extract::extract_kernel` extracts the rk3399 kernel image. A build
-   without an rk3399 marker is rejected with `ExtractError::UnsupportedG2M`,
-   because Renesas R-Car (G2M) firmware is not supported (see
-   `docs/g2m-renesas.md`).
-4. `initramfs::extract_initramfs` and `patch_initramfs` apply the numbered
-   patch scripts under `initramfs-patch/patch-rootfs.d/`, such as the Dropbear
-   and cfgd installs.
-5. `provision_emmc(EmmcConfig)` creates the eMMC in `instance-N/.staging/`
-   with the partition table and a U-Boot env that holds the captured
-   `FirmwareInfo`. `apply_staged` later moves it to `instance-N/emmc.qcow2`.
-6. `read_cabinet_image` reads `images/cabinet.img` from the ISO (the inner
-   `CDJ3K-RK3399.ISO` first, then the outer one), and `provision_emmc` stages
-   it in the partition that guest patch 14 reads (see
-   [Cabinet image](#cabinet-image)).
-7. `InstanceSettings::mint_soc_serial` mints the slot's SoC serial, or
-   `parse_soc_serial` takes it from `CDJ3K_SOC_SERIAL`. The staged cabinet
-   opens only for the serial it was keyed for, so the serial goes into the
-   staging record with the model and release, and into the slot's settings
-   only when `apply_staged` swaps the new files in.
+1. `InstanceSettings::mint_soc_serial` mints the slot's SoC serial, or
+   `parse_soc_serial` takes it from `CDJ3K_SOC_SERIAL`.
+2. `provision_emmc(EmmcConfig)` creates a blank eMMC in `instance-N/.staging/`.
+3. `cdj3k_emu_firmware::install` runs the firmware's updater on it in the
+   install guest and writes the initramfs of the installed kernel.
+4. `patch_initramfs_in_guest` applies the numbered patch scripts under
+   `initramfs-patch/patch-rootfs.d/`, and the emulator's kernel is copied in.
+5. `StagedFirmware::finish` records the model, the release from the package's
+   `images/release.txt` and the serial. `apply_staged` later moves the files
+   to `instance-N/` and writes the record into the slot's settings.
 
 Pioneer-owned material never leaves the user's app-data directory, and none of
 it is in the repository or in the app bundle.
@@ -540,6 +494,6 @@ it is in the repository or in the app bundle.
 | `crates/cdj3k-emu-runtime/src/disk/windows_parse.rs` | Windows descriptor parsing, eligibility, the elevated PowerShell scripts; every host |
 | `crates/cdj3k-emu-platform/src/file_lock/` | the slot, staging and eMMC locks: `flock`, `LockFileEx` |
 | `crates/cdj3k-emu-runtime/src/config.rs` | `-drive` argv lines (USB then eMMC) |
-| `crates/cdj3k-emu-firmware/src/luks.rs` | LUKS1 decrypt of the .UPD payload |
-| `crates/cdj3k-emu-firmware/src/extract.rs` | Kernel and `FirmwareInfo` extraction, G2M rejection |
+| `crates/cdj3k-emu-firmware/src/install.rs` | The install guest's job and result, initramfs from the installed kernel |
+| `crates/cdj3k-emu-firmware/src/luks.rs` | `LuksKey`: parsing the .UPD key |
 | `crates/cdj3k-emu-ui/src/app/firmware_wizard.rs` | Firmware wizard |
