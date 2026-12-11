@@ -1,9 +1,10 @@
-//! The firmware install wizard. It decrypts the UPD, extracts the kernel and
-//! the initramfs, and provisions the eMMC.
+//! The firmware install wizard. It creates a blank eMMC, runs the firmware's
+//! own updater on it in the install guest, and patches the initramfs of the
+//! installed kernel.
 //!
 //! The firmware input is either a Pioneer `.UPD` plus its LUKS key file, or an
-//! already-decrypted ISO 9660 image (the `.UPD` payload), which skips the
-//! decrypt step. The run writes into the slot's
+//! already-decrypted ISO 9660 image (the `.UPD` payload), which needs no key.
+//! The run writes into the slot's
 //! [`StagedFirmware`](cdj3k_emu_storage::StagedFirmware) and leaves
 //! the slot's live installation alone, running emulation included; the shell
 //! swaps it in once the run has finished and the slot's emulation is not
@@ -392,7 +393,7 @@ impl FirmwareWizard {
         let target = self.target_instance;
         let model = self.model;
         let ssh = self.ssh;
-        let status = Arc::new(Mutex::new(ProvisionStep::Decrypting));
+        let status = Arc::new(Mutex::new(ProvisionStep::CreatingEmmc));
         self.provision_status = Some(status.clone());
 
         // Clear the log and reuse the same Arc.
@@ -445,7 +446,7 @@ pub fn provision_blocking(
         ),
         None => None,
     };
-    let status = Arc::new(Mutex::new(ProvisionStep::Decrypting));
+    let status = Arc::new(Mutex::new(ProvisionStep::CreatingEmmc));
     let log = Arc::new(Mutex::new(String::new()));
     let worker = {
         let (status, log) = (status.clone(), log.clone());

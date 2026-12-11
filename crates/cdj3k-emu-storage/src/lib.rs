@@ -6,7 +6,7 @@ mod qcow2;
 pub mod settings;
 mod staging;
 
-pub use emmc::{default_path, provision_emmc, EmmcConfig, FirmwareInfo};
+pub use emmc::{default_path, provision_emmc, EmmcConfig};
 pub use settings::{prune_app_file, AppSettings, InstanceSettings, PanelSettings};
 pub use staging::{
     apply_staged, pending_install, pending_install_retry, StagedFirmware, StagedRecord,

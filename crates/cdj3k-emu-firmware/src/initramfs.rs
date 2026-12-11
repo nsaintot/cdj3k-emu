@@ -18,7 +18,7 @@ use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use flate2::Compression;
 
-use crate::extract::ExtractError;
+use crate::error::ExtractError;
 
 // ── Public error type ─────────────────────────────────────────────────────────
 
@@ -71,9 +71,20 @@ impl From<ExtractError> for PatchError {
 /// and random false positives.
 pub fn extract_initramfs(kernel_path: &Path, out_path: &Path) -> Result<(), ExtractError> {
     let data = std::fs::read(kernel_path)?;
+    let cpio = embedded_initramfs(&data).ok_or_else(|| {
+        ExtractError::Missing(format!(
+            "{} has no embedded cpio initramfs (gzip or LZ4 legacy)",
+            kernel_path.display()
+        ))
+    })?;
+    std::fs::write(out_path, cpio)?;
+    Ok(())
+}
 
-    let gzip_offsets = scan_offsets(&data, b"\x1f\x8b\x08");
-    let lz4_legacy_offsets = scan_offsets(&data, b"\x02\x21\x4c\x18");
+/// The initramfs embedded in the kernel image `data`, as an uncompressed cpio.
+pub(crate) fn embedded_initramfs(data: &[u8]) -> Option<Vec<u8>> {
+    let gzip_offsets = scan_offsets(data, b"\x1f\x8b\x08");
+    let lz4_legacy_offsets = scan_offsets(data, b"\x02\x21\x4c\x18");
 
     let mut best: Option<Vec<u8>> = None;
     let mut consider = |cpio: Vec<u8>| {
@@ -98,15 +109,7 @@ pub fn extract_initramfs(kernel_path: &Path, out_path: &Path) -> Result<(), Extr
         }
     }
 
-    if let Some(cpio) = best {
-        std::fs::write(out_path, &cpio)?;
-        return Ok(());
-    }
-
-    Err(ExtractError::FileNotFound(format!(
-        "{} has no embedded cpio initramfs (gzip or LZ4 legacy)",
-        kernel_path.display()
-    )))
+    best
 }
 
 fn scan_offsets(data: &[u8], magic: &[u8]) -> Vec<usize> {

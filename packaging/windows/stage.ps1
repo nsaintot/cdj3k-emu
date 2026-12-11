@@ -7,7 +7,7 @@
 #
 #   bin\                 cdj3k-emu.exe and its DLLs, qemu-system-aarch64.exe,
 #                        qemu-img.exe, and the DLLs QemuDir carries
-#   share\cdj3k-emu\     Image, patch\, tools\, tap-windows6\ (OemVista.inf,
+#   share\cdj3k-emu\     Image, bootstrap.cpio.gz, patch\, tools\, tap-windows6\ (OemVista.inf,
 #                        tap0901.sys, tap0901.cat)
 #   installer\           setup-helper.ps1
 #   licenses\            LICENSE-*, NOTICE, QEMU's COPYING, the TAP notice,
@@ -137,6 +137,10 @@ Copy-File $shim (Join-Path $Share 'tools\deck_shim.so')
 $image = Join-Path $RepoRoot 'build\Image'
 Need-File $image 'Run ./build.sh.'
 Copy-File $image (Join-Path $Share 'Image')
+
+$bootstrap = Join-Path $RepoRoot 'build\bootstrap.cpio.gz'
+Need-File $bootstrap 'Run ./build.sh.'
+Copy-File $bootstrap (Join-Path $Share 'bootstrap.cpio.gz')
 
 # -- TAP-Windows6 -------------------------------------------------------------
 $cache = Join-Path $RepoRoot 'build\windows-cache'

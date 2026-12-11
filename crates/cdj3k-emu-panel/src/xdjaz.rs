@@ -625,7 +625,6 @@ pub const SPEC: ModelSpec = ModelSpec {
     touch: TouchSpace::ScreenPixels,
     model_env: "XDJAZ",
     emmc_index: 1,
-    system_rev_env: Some("rev_system"),
     firmware_file_names: &["XDJAZ", "EP147"],
     decks: 2,
     miso: &Miso,

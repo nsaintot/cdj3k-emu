@@ -33,7 +33,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: guest-payload.tar
-          key: guest-${{ hashFiles('build.sh', 'docker/Dockerfile', '.dockerignore', 'guest/**', 'dropbear/build.sh') }}
+          key: guest-${{ hashFiles('build.sh', 'docker/Dockerfile', '.dockerignore', 'guest/**', 'dropbear/build.sh', '.github/workflows/build.yml') }}
       # Give buildx the runtime token that the gha cache backend needs.
       - if: steps.cache.outputs.cache-hit != 'true'
         uses: crazy-max/ghaction-github-runtime@v4
@@ -43,7 +43,7 @@ jobs:
           CDJ3K_DOCKER_CACHE: gha
         run: |
           ./build.sh --artifacts-only
-          tar -cf guest-payload.tar build/Image build/docker-out guest/out
+          tar -cf guest-payload.tar build/Image build/bootstrap.cpio.gz build/docker-out guest/out
       - uses: actions/upload-artifact@v7
         with:
           name: guest-payload

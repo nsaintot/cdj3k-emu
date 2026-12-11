@@ -10,6 +10,7 @@
 #   subucom_forwarder_aarch64, subucom_live_aarch64, cfgd_aarch64,
 #   pc_link_bridge_aarch64, devd_aarch64 - the static guest tools
 #   dummy_drv.so       - the Xorg dummy video driver (ABI 24.0) for headless mode
+#   bootstrap.cpio.gz  - the root file system of the install guest
 #
 # `guest/Makefile` holds the build flags for the guest user-space code. Two
 # stages run it with different toolchains:
@@ -145,6 +146,73 @@ RUN make -C /tmp/guest CC=gcc shim
 # is the last step with a real toolchain before the shim reaches a deck.
 RUN make -C /tmp/guest CC=gcc abi-check
 
+# ── Install guest ─────────────────────────────────────────────────────────────
+# The firmware wizard installs a .UPD by running the firmware's own updater in
+# a short-lived guest. bootstrap.cpio.gz is that guest's root file system. It
+# stands in for a deck's recovery system: BusyBox for the shell tools, as on a
+# deck, the glibc programs and libraries the updaters need, and
+# guest/bootstrap/init as /init.
+FROM arm64v8/ubuntu:22.04 AS bootstrap-tools
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    build-essential bison flex ca-certificates wget bzip2 perl libssl-dev && \
+    rm -rf /var/lib/apt/lists/*
+RUN mkdir -p /out
+# U-Boot's fw_printenv and fw_setenv, which read the environment from a whole
+# eMMC device. libubootenv's tools in Ubuntu do not.
+ARG UBOOT_TAG=v2023.04
+ARG UBOOT_SHA256=98ccc5ea7e0f708b7e66a0060ecf1f7f9914d8b31d9d7ad2552027bd0aa848f2
+RUN wget -q -O /tmp/u-boot.tar.gz https://github.com/u-boot/u-boot/archive/refs/tags/${UBOOT_TAG}.tar.gz && \
+    echo "${UBOOT_SHA256}  /tmp/u-boot.tar.gz" | sha256sum -c - && \
+    tar xzf /tmp/u-boot.tar.gz -C /tmp && cd /tmp/u-boot-* && \
+    make tools-only_defconfig > /dev/null && make -j"$(nproc)" envtools > /dev/null && \
+    install -m 755 tools/env/fw_printenv /out/fw_printenv
+# BusyBox, which provides the shell tools on a deck. Its tar unpacks the
+# gzipped tar the updaters pipe into "tar -xf -", which GNU tar refuses.
+ARG BUSYBOX_TAG=1_36_1
+ARG BUSYBOX_SHA256=ea5494846c51d946e5e801d1c099b438f683af8147e0be24ca4001073143110f
+RUN wget -q -O /tmp/busybox.tar.gz https://github.com/mirror/busybox/archive/refs/tags/${BUSYBOX_TAG}.tar.gz && \
+    echo "${BUSYBOX_SHA256}  /tmp/busybox.tar.gz" | sha256sum -c - && \
+    tar xzf /tmp/busybox.tar.gz -C /tmp && cd /tmp/busybox-* && \
+    make defconfig > /dev/null && sed -i 's/^# CONFIG_STATIC is not set/CONFIG_STATIC=y/' .config && \
+    make -j"$(nproc)" > /dev/null && install -m 755 busybox /out/busybox
+# libcrypto.so.1.0.0, which the CDJ-3000 3.64 updater links.
+ARG OPENSSL_TAG=OpenSSL_1_0_2u
+ARG OPENSSL_SHA256=82fa58e3f273c53128c6fe7e3635ec8cda1319a10ce1ad50a987c3df0deeef05
+RUN wget -q -O /tmp/openssl.tar.gz https://github.com/openssl/openssl/archive/refs/tags/${OPENSSL_TAG}.tar.gz && \
+    echo "${OPENSSL_SHA256}  /tmp/openssl.tar.gz" | sha256sum -c - && \
+    tar xzf /tmp/openssl.tar.gz -C /tmp && cd /tmp/openssl-* && \
+    ./config shared no-ssl2 no-ssl3 > /dev/null && make depend > /dev/null && \
+    make -j"$(nproc)" build_libs > /dev/null && \
+    install -m 755 libcrypto.so.1.0.0 /out/
+# fastclock.so, which runs the Updater's clocks faster (guest/bootstrap/fastclock.c).
+COPY guest/bootstrap/fastclock.c /tmp/fastclock.c
+RUN gcc -O2 -Wall -Wextra -shared -fPIC -o /out/fastclock.so /tmp/fastclock.c -ldl
+
+# The packages the updaters need: glibc 2.29 or later, X11 for their progress
+# screen (Xvfb), ALSA, and curl on the CDJ-1500X. cryptsetup must be older than
+# 2.5: the updaters add a passphrase with "luksAddKey" reading from /dev/stdin,
+# and 2.5 changed how it consumes that input. guest/bootstrap/pack.sh copies
+# what the guest runs out of this stage into /rootfs.
+FROM arm64v8/ubuntu:22.04 AS bootstrap
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    bash util-linux mount procps cryptsetup-bin e2fsprogs \
+    libstdc++6 libatomic1 libx11-6 libxext6 libfreetype6 libxinerama1 libasound2 libcurl4 xvfb && \
+    rm -rf /var/lib/apt/lists/*
+COPY --from=bootstrap-tools /out/fw_printenv /usr/sbin/fw_printenv
+COPY --from=bootstrap-tools /out/busybox /usr/local/bin/busybox
+COPY --from=bootstrap-tools /out/libcrypto.so.1.0.0 /usr/lib/aarch64-linux-gnu/
+COPY --from=bootstrap-tools /out/fastclock.so /usr/lib/fastclock.so
+COPY guest/bootstrap/pack.sh /tmp/pack.sh
+RUN bash /tmp/pack.sh /rootfs
+COPY --chmod=755 guest/bootstrap/init /rootfs/init
+
+FROM arm64v8/ubuntu:22.04 AS bootstrap-pack
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends cpio && \
+    rm -rf /var/lib/apt/lists/*
+COPY --from=bootstrap /rootfs/ /rootfs/
+RUN cd /rootfs && find . -mindepth 1 | LC_ALL=C sort | cpio -o -H newc -R 0:0 --quiet | gzip -9n > /bootstrap.cpio.gz
+
 FROM scratch AS artifacts
 COPY --from=builder      /out/                         /
 COPY --from=shim-builder /tmp/guest/out/deck_shim.so  /deck_shim.so
+COPY --from=bootstrap-pack /bootstrap.cpio.gz          /bootstrap.cpio.gz

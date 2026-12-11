@@ -327,7 +327,6 @@ pub const SPEC: ModelSpec = ModelSpec {
     // Not verified against hardware.
     model_env: "CDJ3K-RK3399",
     emmc_index: 1,
-    system_rev_env: Some("rev_kernel"),
     firmware_file_names: &["CDJ3K"],
     decks: 1,
     miso: &Miso,
