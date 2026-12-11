@@ -10,7 +10,7 @@
 use crate::button::{Btn, POWER_ON};
 use crate::cdj3k;
 use crate::frame::{FrameBit, JogBrightness, MosiMap, RgbLamps};
-use crate::miso_frame::{self, MisoCodec, PanelState, MISO_SIZE};
+use crate::miso_frame::{self, MisoCodec, PanelState};
 use crate::mosi_frame::{LedProfile, LedProfiles, PRIMARY_DIES, TEAL_GREEN_DIES};
 use crate::spec::{Controls, JogBrake, ModelSpec, TouchSpace};
 
@@ -61,7 +61,7 @@ impl MisoCodec for Miso {
         Some((byte + MISO_SHIFT, mask))
     }
 
-    fn encode(&self, state: &PanelState) -> [u8; MISO_SIZE] {
+    fn encode(&self, state: &PanelState) -> Vec<u8> {
         let mut f = miso_frame::from_idle(&IDLE);
         miso_frame::press(&mut f, state);
         cdj3k::write_fields(&mut f, state, MISO_SHIFT);
@@ -71,7 +71,7 @@ impl MisoCodec for Miso {
             miso_frame::set_bit(&mut f, POWER_ON, false);
         }
         miso_frame::stamp_crc(&mut f, 62, false);
-        f
+        f.to_vec()
     }
 }
 
@@ -108,6 +108,7 @@ pub const SPEC: ModelSpec = ModelSpec {
     emmc_index: 1,
     system_rev_env: Some("rev_system"),
     firmware_file_names: &["CDJ3000X"],
+    decks: 1,
     miso: &Miso,
     mosi: &MOSI,
     // Each LED part has its own gamma and white point, fitted so that each

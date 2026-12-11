@@ -16,6 +16,7 @@ pub(in crate::app) mod card;
 pub(in crate::app) mod cdj1500x;
 pub(in crate::app) mod cdj3k;
 pub(in crate::app) mod cdj3kx;
+pub(in crate::app) mod xdjaz;
 
 use cdj3k_emu_panel::Model;
 
@@ -44,6 +45,7 @@ pub(in crate::app) fn for_model(model: Model) -> &'static Slate {
         Model::Cdj3k => &cdj3k::SLATE,
         Model::Cdj3kx => &cdj3kx::SLATE,
         Model::Cdj1500x => &cdj1500x::SLATE,
+        Model::XdjAz => &xdjaz::SLATE,
     }
 }
 
@@ -74,15 +76,17 @@ pub(in crate::app) fn draw_flat_panel(app: &mut CdjApp, ui: &mut egui::Ui, panel
 
     // The chassis is static and is rebuilt only on a resize.
     app.frame_shape_count += app
+        .inputs
         .caches
         .chassis_bg
         .paint(&p, &layout, ppp, |list| (panel.chassis)(list, &layout));
     // The LCD overlay sits on top of all sections; it is static and is rebuilt
     // only on a resize.
-    app.frame_shape_count += app
-        .caches
-        .chassis_lcd_overlay
-        .paint(&p, &layout, ppp, |list| (panel.lcd_overlay)(list, &layout));
+    app.frame_shape_count +=
+        app.inputs
+            .caches
+            .chassis_lcd_overlay
+            .paint(&p, &layout, ppp, |list| (panel.lcd_overlay)(list, &layout));
 
     {
         puffin::profile_scope!("draw_top");

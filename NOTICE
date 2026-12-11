@@ -35,11 +35,11 @@ license above:
 Third-party firmware (not redistributed by this project)
 ----------------------------------------------------------------------
 
-cdj3k-emu emulates Pioneer DJ's CDJ-3000, CDJ-3000X and CDJ-1500X hardware.
-It requires the user to supply their own copy of the player's firmware
-update file (.UPD) on first launch.  The in-app wizard decrypts the update
-locally, extracts the kernel and rootfs onto a per-user qcow2 disk image
-under "~/Library/Application Support/com.cdj3k.emu/" on macOS,
+cdj3k-emu emulates Pioneer DJ's CDJ-3000, CDJ-3000X, CDJ-1500X and XDJ-AZ
+hardware.  It requires the user to supply their own copy of the player's
+firmware update file (.UPD) on first launch.  The in-app wizard decrypts the
+update locally, extracts the kernel and rootfs onto a per-user qcow2 disk
+image under "~/Library/Application Support/com.cdj3k.emu/" on macOS,
 "~/.local/share/com.cdj3k.emu/" on Linux or "%LOCALAPPDATA%\com.cdj3k.emu\"
 on Windows, and never transmits it elsewhere.
 
@@ -119,6 +119,16 @@ identify the SPDX expression that governs the redistributed copy.
   * Apple Hypervisor.framework, AuthorizationServices, vmnet.framework,
     CoreAudio, AppKit and other macOS APIs are linked dynamically at runtime
     and governed by Apple's macOS SDK License.
+
+----------------------------------------------------------------------
+Acknowledgements
+----------------------------------------------------------------------
+
+  * xdj-az-emu (Kyle Hosman)  https://github.com/Kyle-Hosman/xdj-az-emu
+                                                                 GPL-3.0-only
+    The XDJ-AZ support uses this project's panel layout facts: the SPI
+    bus map, the button bits, the idle frames and the mixer controls.
+    cdj3k-emu contains none of its code.
 
 ----------------------------------------------------------------------
 Reporting issues

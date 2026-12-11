@@ -98,6 +98,7 @@ pub(super) fn draw_jog(app: &mut CdjApp, ui: &mut egui::Ui, p: &egui::Painter, l
     let q = |v: f32| (v * 1000.0).round() as i32;
     let key = (q(ox), q(oy), q(scale), angle.to_bits());
     let mut shapes = app
+        .inputs
         .caches
         .knurl
         .get_or_build(key, |list| list.add(Shape::mesh(knurl(center, angle, s))))

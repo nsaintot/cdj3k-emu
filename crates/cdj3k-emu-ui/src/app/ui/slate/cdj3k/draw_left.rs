@@ -100,9 +100,13 @@ pub(super) fn draw_left_section(
     // ── Static labels and chrome (rebuilt only on resize) ─────────────────
     let ppp = ui.ctx().pixels_per_point();
     let ctx = ui.ctx().clone();
-    app.frame_shape_count += app.caches.left_statics.paint(p, layout, ppp, |list| {
-        statics::collect_left_statics(list, &ctx, layout);
-    });
+    app.frame_shape_count += app
+        .inputs
+        .caches
+        .left_statics
+        .paint(p, layout, ppp, |list| {
+            statics::collect_left_statics(list, &ctx, layout);
+        });
 
     draw_usb_mount(app, ui, p, layout);
     draw_sd_slot(app, p, layout);

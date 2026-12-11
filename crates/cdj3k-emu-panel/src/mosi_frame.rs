@@ -3,6 +3,8 @@
 //!
 //! [`MosiFrame`] reads a frame by [`Lamp`], through the player's codec.
 
+use std::borrow::Cow;
+
 use crate::lamp::Lamp;
 
 pub const MOSI_SIZE: usize = 64;
@@ -146,8 +148,8 @@ pub const TEAL_GREEN_DIES: [[f32; 3]; 3] = [
 /// A drive whose weakest channel is at least [`WHITE_BALANCE_FULL`] of its
 /// strongest gets the full white balance of a `balance_whites_only` profile; a
 /// drive at [`WHITE_BALANCE_FROM`] or below gets none. A part whose own white
-/// is less even than that gets the full balance from its white's ratio, and
-/// the band below scales with it.
+/// is less even than that, such as the XDJ-AZ pads' `b3 eb 5a`, gets the full
+/// balance from its white's ratio, and the band below scales with it.
 const WHITE_BALANCE_FROM: f32 = 0.15;
 const WHITE_BALANCE_FULL: f32 = 0.45;
 
@@ -372,29 +374,83 @@ impl LampState {
 /// [`MisoCodec`](crate::miso_frame::MisoCodec).
 pub trait MosiCodec: Sync + std::fmt::Debug {
     /// What `frame` says about `lamp`, or `None` on a player without it.
-    fn lamp(&self, frame: &[u8; MOSI_SIZE], lamp: Lamp) -> Option<LampState>;
+    /// `frame` is [`Self::frame_len`] bytes long.
+    fn lamp(&self, frame: &[u8], lamp: Lamp) -> Option<LampState>;
+
+    /// What `frame` says about `lamp` of deck `deck` (0 for the first deck),
+    /// on a unit with more than one deck. A single player has only deck 0.
+    fn deck_lamp(&self, frame: &[u8], deck: usize, lamp: Lamp) -> Option<LampState> {
+        (deck == 0).then(|| self.lamp(frame, lamp)).flatten()
+    }
+
+    /// The frame length in bytes.
+    fn frame_len(&self) -> usize {
+        MOSI_SIZE
+    }
 }
 
 /// A MOSI LED frame received from the guest via /dev/subucom_ctrl, read
-/// through one player's [`MosiCodec`].
-pub struct MosiFrame {
-    bytes: [u8; MOSI_SIZE],
+/// through one player's [`MosiCodec`] for one of its decks.
+pub struct MosiFrame<'a> {
+    /// The frame, borrowed when it has the codec's length.
+    bytes: Cow<'a, [u8]>,
     codec: &'static dyn MosiCodec,
     leds: &'static LedProfiles,
+    /// The deck that [`Self::lamp`] and the other reads without a deck
+    /// argument report on: 0 for the first deck.
+    deck: usize,
 }
 
-impl MosiFrame {
+impl<'a> MosiFrame<'a> {
+    /// A frame of `bytes` read for deck `deck`. It borrows `bytes` when they
+    /// are the codec's length, and otherwise copies them, cut or zero-padded.
     pub fn new(
-        bytes: [u8; MOSI_SIZE],
+        bytes: &'a [u8],
         codec: &'static dyn MosiCodec,
         leds: &'static LedProfiles,
+        deck: usize,
     ) -> Self {
-        Self { bytes, codec, leds }
+        let len = codec.frame_len();
+        let bytes = if bytes.len() == len {
+            Cow::Borrowed(bytes)
+        } else {
+            let mut owned = bytes.to_vec();
+            owned.resize(len, 0);
+            Cow::Owned(owned)
+        };
+        Self {
+            bytes,
+            codec,
+            leds,
+            deck,
+        }
     }
 
-    /// What the frame says about `lamp`, or `None` on a player without it.
+    /// The same frame with its own copy of the bytes.
+    pub(crate) fn into_owned(self) -> MosiFrame<'static> {
+        MosiFrame {
+            bytes: Cow::Owned(self.bytes.into_owned()),
+            codec: self.codec,
+            leds: self.leds,
+            deck: self.deck,
+        }
+    }
+
+    /// What the frame says about `lamp` of the frame's deck, or `None` on a
+    /// player without it.
     pub fn lamp(&self, lamp: Lamp) -> Option<LampState> {
-        self.codec.lamp(&self.bytes, lamp)
+        let frame = &self.bytes;
+        if self.deck == 0 {
+            self.codec.lamp(frame, lamp)
+        } else {
+            self.codec.deck_lamp(frame, self.deck, lamp)
+        }
+    }
+
+    /// What the frame says about `lamp` of deck `deck`; see
+    /// [`MosiCodec::deck_lamp`].
+    pub fn deck_lamp(&self, deck: usize, lamp: Lamp) -> Option<LampState> {
+        self.codec.deck_lamp(&self.bytes, deck, lamp)
     }
 
     /// How hard `lamp` is driven, 0..255; see [`LampState::drive`].
@@ -516,10 +572,21 @@ mod tests {
                 | Lamp::OnAir
                 | Lamp::Rotary
                 | Lamp::Standby
-                | Lamp::Eject => {}
+                | Lamp::Eject
+                | Lamp::PadHotCue
+                | Lamp::PadBeatLoop
+                | Lamp::PadSlipLoop
+                | Lamp::PadBeatJump
+                | Lamp::VinylSpeedAdjust
+                | Lamp::DeckSelectLeft
+                | Lamp::DeckSelectRight
+                | Lamp::Load1
+                | Lamp::Load2
+                | Lamp::Load3
+                | Lamp::Load4 => {}
             }
         }
-        assert_eq!(Lamp::ALL.len(), 44);
+        assert_eq!(Lamp::ALL.len(), 55);
     }
 
     /// A dim pad shows a muted tint of a fully lit pad's colour, and an off

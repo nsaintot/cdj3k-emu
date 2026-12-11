@@ -60,8 +60,8 @@ Usage: cdj3k-emu [options]
 
 Options:
   --instance <N>          Open slot N (1 to 4). The default is slot 1.
-  --model <slug>          Boot this model without the picker: cdj3k, cdj3kx
-                          or cdj1500x. CDJ3K_MODEL=<slug> does the same.
+  --model <slug>          Boot this model without the picker: cdj3k, cdj3kx,
+                          cdj1500x or xdjaz. CDJ3K_MODEL=<slug> does the same.
   --service-mode          Boot into the sub-CPU test mode.
   --no-mods               Boot without the slot's mods.
   --mod <folder>          Add a mod folder for this launch only. Repeat the

@@ -8,7 +8,6 @@
 
 mod guest;
 
-use cdj3k_emu_panel::miso_frame::MISO_SIZE;
 use cdj3k_emu_panel::{Lamp, LampState, Model, StepLed};
 use egui::{Color32, RichText};
 
@@ -44,8 +43,8 @@ pub struct DebugSnapshot {
     pub direction: String,
     pub vinyl: u8,
     pub jog: JogView,
-    pub last_miso: [u8; MISO_SIZE],
-    pub led_frame: [u8; 64],
+    pub last_miso: Vec<u8>,
+    pub led_frame: Vec<u8>,
 }
 
 /// The jog's encoded state, its motion, the input driving it and its brake.
@@ -86,8 +85,8 @@ impl Default for DebugSnapshot {
             direction: String::new(),
             vinyl: 0,
             jog: JogView::default(),
-            last_miso: [0; MISO_SIZE],
-            led_frame: [0; 64],
+            last_miso: Vec::new(),
+            led_frame: Vec::new(),
         }
     }
 }
@@ -104,30 +103,30 @@ impl CdjApp {
             pressed: state.pressed.iter().map(|b| self.bit_name(*b)).collect(),
             cleared: state.cleared.iter().map(|b| self.bit_name(*b)).collect(),
             lcd_touch: self.lcd_touch,
-            tempo: self.tempo,
+            tempo: self.inputs.tempo,
             rotary: self.rotary,
             beat_loop: self.beat_loop,
             direction: format!("{:?}", self.direction),
             vinyl: self.vinyl_speed,
             jog: JogView {
-                pos: self.jog_pos,
-                vel: self.jog_vel,
-                touch: self.jog_touch,
-                rps: self.jog_rps,
-                omega: self.jog_omega,
+                pos: self.inputs.jog_pos,
+                vel: self.inputs.jog_vel,
+                touch: self.inputs.jog_touch,
+                rps: self.inputs.jog_rps,
+                omega: self.inputs.jog_omega,
                 source: self.debug.jog_source,
                 dragging: self.jog_is_dragging(),
-                grip: self.jog_grip_drag,
-                hand_on_top: self.jog_touch_active,
-                scroll_hold_s: self.jog_scroll_hold_sec,
+                grip: self.inputs.jog_grip_drag,
+                hand_on_top: self.inputs.jog_touch_active,
+                scroll_hold_s: self.inputs.jog_scroll_hold_sec,
                 sample_rad: self.debug.jog_delta_rad,
                 sample_dt: self.debug.jog_dt,
                 sample_omega: self.debug.jog_omega_sample,
                 brake: self.debug.jog_brake,
                 adjust: self.jog_adjust,
             },
-            last_miso: self.last_miso,
-            led_frame: self.led_state.frame,
+            last_miso: self.last_miso.clone(),
+            led_frame: self.led_state.frame.clone(),
         }
     }
 }
@@ -328,7 +327,7 @@ const LAMP_DOT_RADIUS: f32 = 5.0;
 
 /// Every lamp the model has, one cell each, in rows that fill the width.
 fn draw_lamps(ui: &mut egui::Ui, snap: &DebugSnapshot) {
-    let mosi = snap.model.mosi_frame(snap.led_frame);
+    let mosi = snap.model.mosi_frame(&snap.led_frame);
     let lamps: Vec<(Lamp, LampState)> = Lamp::ALL
         .iter()
         .filter_map(|l| Some((*l, mosi.lamp(*l)?)))

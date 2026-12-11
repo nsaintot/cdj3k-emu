@@ -100,6 +100,9 @@ The CDJ-1500X (EP166) uses its own 32-byte frames on
 `/dev/subucom_spi3.0`, with the same CRC-16/X-25 stored big-endian; see
 [Models](models.md) and `cdj1500x.rs`.
 
+The XDJ-AZ (EP147) spreads its panel over four SPI buses; see
+[XDJ-AZ buses](#xdj-az-buses) and `xdjaz.rs`.
+
 ### MOSI payload (LED state)
 
 EP122 writes **linear-light PWM bytes**. Three LED classes coexist:
@@ -123,7 +126,7 @@ colour nears white. This keeps the hue at any drive level;
 > The `LED_*` bits in `crates/cdj3k-emu-panel/src/cdj3k.rs` map each LED to
 > its byte and mask in CDJ-3000 coordinates; the `MosiMap` in `cdj3k.rs` and
 > `cdj3kx.rs` shifts them per model. The CDJ-1500X's layout is in
-> `cdj1500x.rs`.
+> `cdj1500x.rs`, and the XDJ-AZ's in `xdjaz.rs`.
 
 ### MISO payload (input state)
 
@@ -154,7 +157,100 @@ which starts from its `IDLE`, writes each control the way its deck does
 
 > The canonical map is in `crates/cdj3k-emu-panel/src/miso_frame.rs` (CDJ-3000
 > coordinates); each model's encoder is in its spec file (`cdj3k.rs`,
-> `cdj3kx.rs`, `cdj1500x.rs`).
+> `cdj3kx.rs`, `cdj1500x.rs`, `xdjaz.rs`).
+
+---
+
+## XDJ-AZ buses
+
+The XDJ-AZ is a two-deck unit. Its panel reaches EP147 over four SPI buses.
+Each bus sends a 128-byte MISO frame padded to 152 bytes. EP147 reads 128
+bytes from the erp and mixer buses and 152 bytes from each deck bus. It writes
+128 bytes to the erp bus and 152 bytes to each deck bus, and also writes the
+mixer bus.
+
+| Slot | Device | Carries | MISO CRC at |
+|---|---|---|---|
+| 0 | `/dev/subucom_spi1.0` | "erp": both decks' buttons and pads, the pad and pad mode LEDs | 28 |
+| 1 | `/dev/subucom_spi2.0` | deck 2 (right): jog wheel, tempo fader, jog display | 38 |
+| 2 | `/dev/subucom_spi3.0` | mixer: panel buttons, browse knob, mixer controls | 96 |
+| 3 | `/dev/subucom_spi5.0` | deck 1 (left): jog wheel, tempo fader, jog display | 38 |
+
+- Each CRC is CRC-16/X-25 over the bytes before it, stored little-endian. The
+  erp bus's MOSI CRC sits at 120.
+- On `ctrl.sock` a frame is the four bus frames in slot order, each padded to
+  152 bytes: 608 bytes in each direction. `xdjaz::at(slot, byte)` gives a
+  byte's offset in that frame.
+- MISO (host to guest) also carries the emulator's own fields, in the erp
+  bus's padding. The shim reads the whole 152-byte erp frame, publishes the
+  touch, and returns the 128 bytes EP147 asked for; a longer read gets bytes
+  128 to 151 cleared.
+- MOSI (guest to host) is the four buses, each holding its latest write
+  zero-padded to 152 bytes. Each write that changes a bus queues one frame
+  (up to 128, oldest dropped first), and each `ctrl` read returns the oldest.
+  Each queued frame goes to one reader, so a second reader of `ctrl` takes
+  frames from the forwarder.
+- EP147 reads the four buses in turn on one thread. A read waits only until
+  one interval after the previous read of the same open file, so each bus is
+  read about 125 times a second, and another reader does not slow EP147.
+- `subucom_read` reads the erp and mixer buses at boot and needs a 128-byte
+  frame with a valid CRC from each. Erp bytes 16 and 17 set to `0x01` and
+  `0x20` select service mode.
+
+Emulator fields in the erp slot:
+
+| Offset | Field |
+|---|---|
+| 128-129 | Touch X, u16 little-endian, in screen pixels, with `TOUCH_DOWN` (`0x8000`) set while touching (`xdjaz::TOUCH_AT`) |
+| 130-131 | Touch Y, u16 little-endian. `(0, 0)` without `TOUCH_DOWN` means no touch |
+| 132, `0x80` | Power flag, set while the unit is on (`xdjaz::POWER_FLAG`) |
+
+MISO regions by bus:
+
+| Bus | Bytes | Contents |
+|---|---|---|
+| erp | 8-14 | Deck 1's buttons, pad mode buttons (13) and pads 1-8 (14); byte 10 bit 0 is QUANTIZE, one for the unit |
+| erp | 16-22 | Deck 2's buttons, at deck 1's byte + 8 |
+| erp | 24 | `0x01` marks an event frame; USB STOP 1 (`0x02`) and USB STOP 2 (`0x04`) |
+| deck | 9 | Jog touch and direction: `0x0F` held (still or turning forward), `0x0B` held and turning backward, `0x0C` and `0x08` turning forward and backward untouched, `0x00` released and still |
+| deck | 10-11 | Jog position, u16 little-endian |
+| deck | 12-13 | Jog period, u16 little-endian: `0xFFFF` stopped, about 450 when turned by hand, never 0 |
+| deck | 16-17 | Tempo fader, u16 little-endian: about 517 + 49.8 × percent on the ±10% range |
+| mixer | 6 | Press latch: `0x08` at rest, `0x00` while a panel button, the knob push or MIXER SETTINGS is down. Bit 3 also strobes once per browse detent |
+| mixer | 22 | Beat FX: the effect select in bits 4-7 (Gray code), ON in bit 0 |
+| mixer | 24 | MIXER SETTINGS (`0x10`) |
+| mixer | 29-30 | X-PAD position (29) and zone (30) |
+| mixer | 31-33 | Panel buttons: browse knob push, SOURCE, BROWSE, TAG LIST, PLAYLIST, SEARCH, MENU, BACK, TAG TRACK, TRACK FILTER, SHORTCUT, LOAD 1-4 |
+| mixer | 34 | Browse knob, an 8-bit absolute counter that starts at 128 |
+
+The mixer's level controls are 10-bit values. The high 8 bits have a byte of
+their own; the low 2 bits of up to four controls share one byte, the first
+control's in bits 7-6.
+
+| Control | High byte | Low bits in |
+|---|---|---|
+| Channel faders 1-4 | `0x0a`-`0x0d` | `0x0e` |
+| Crossfader | `0x0f` | `0x10`, bits 1-0 |
+| Channel 1 TRIM, HI, MID, LOW | `0x24`-`0x27` | `0x28` |
+| Channel 2 TRIM, HI, MID, LOW | `0x29`-`0x2c` | `0x2d` |
+| Channel 3 TRIM, HI, MID, LOW | `0x2e`-`0x31` | `0x32` |
+| Channel 4 TRIM, HI, MID, LOW | `0x33`-`0x36` | `0x37` |
+| Master LEVEL | `0x38` | `0x3c`, bits 7-6 |
+| COLOR, channels 1-4 | `0x3d`-`0x40` | `0x41` |
+| Sound Color FX PARAMETER | `0x4e` | unknown |
+
+MOSI regions by bus:
+
+| Bus | Bytes | Contents |
+|---|---|---|
+| erp | `0x08`-`0x0c` | 2-bit LED levels, DECK SELECT in `0x0c` |
+| erp | `0x0e` + 4j | Pad mode button j, RGB |
+| erp | `0x1e` + 4k | Deck 1's pad k, RGB; deck 2's at `+0x38` |
+| erp | `0x78` | CRC-16/X-25 |
+| mixer | `0x1a`-`0x1c` | 2-bit LED levels: browse keys, browse knob ring, LOAD 1-4 |
+| deck | `0x08` | Status record id |
+| deck | `0x24` | Elapsed time |
+| deck | `0x4c` | Jog display messages |
 
 ---
 
@@ -169,6 +265,7 @@ devices under a dynamic major:
 |------|-------|---------|---------|
 | `/dev/subucom_spi1.0` | 0 | EP122 | Real SPI device replacement |
 | `/dev/subucom_ctrl`   | 1 | forwarder | Host bridge |
+| `/dev/subucom_spi2.0`, `spi3.0`, `spi5.0` | 2-4 | EP147 | The XDJ-AZ's other buses, with `model=xdjaz` |
 
 EP122 talks to `subucom_spi1.0` with the original SPI ioctls. The module
 accepts and remembers reads and writes of `TIMER_STATUS`, `BITS_PER_WORD`,
@@ -279,6 +376,6 @@ char device.
 - **Slingshot and scroll-bend** input shaping. It lives in the UI layer, which
   turns gestures into MISO frames. See `README.md` for the controls.
 - **Per-byte field tables.** The model spec files (`cdj3k.rs`, `cdj3kx.rs`,
-  `cdj1500x.rs`) hold them.
+  `cdj1500x.rs`, `xdjaz.rs`) hold them.
 - **`ctrl.sock` framing / reconnect.** See
   [stream-transports.md](stream-transports.md).

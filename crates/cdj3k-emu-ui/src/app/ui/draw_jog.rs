@@ -182,7 +182,7 @@ impl CdjApp {
         // Draw the static outer rings, then the dynamic grip, then the static
         // inner rings.
         let (outer, inner_mid, inner_over) = {
-            let cache = self.jog_static_cache.as_ref().unwrap();
+            let cache = self.inputs.jog_static_cache.as_ref().unwrap();
             (
                 cache.outer.clone(),
                 cache.inner_mid.clone(),
@@ -199,6 +199,9 @@ impl CdjApp {
         p.extend(inner_mid);
         if let Some(r) = self.paint_jog_lcd_stream_texture(p, center, layout) {
             self.bloom_excludes.push(r);
+            if let Some(jog) = &self.xdjaz_jog {
+                jog.paint_overlay(p, self.deck, r);
+            }
         }
         self.frame_shape_count += inner_over.len() as u64;
         p.extend(inner_over);
@@ -207,17 +210,19 @@ impl CdjApp {
         // resize.
         let ctx = ui.ctx().clone();
         let ppp = ui.ctx().pixels_per_point();
-        self.frame_shape_count += self.caches.jog_statics.paint(p, layout, ppp, |list| {
-            statics::collect_jog_statics(list, &ctx, layout, center, jog_ref, chrome);
-        });
+        self.frame_shape_count += self
+            .inputs
+            .caches
+            .jog_statics
+            .paint(p, layout, ppp, |list| {
+                statics::collect_jog_statics(list, &ctx, layout, center, jog_ref, chrome);
+            });
 
-        self.paint_jog_inner_lcd_corner_labels(
-            p,
-            ui.ctx(),
-            center,
-            layout,
-            self.jog_corner_label_colors,
-        );
+        let label_colors = match self.xdjaz_jog {
+            Some(_) => self.xdjaz_jog_label_colours(),
+            None => self.jog_corner_label_colors,
+        };
+        self.paint_jog_inner_lcd_corner_labels(p, ui.ctx(), center, layout, label_colors);
         self.paint_ring_lights(p, layout, center, r_touch);
 
         // The position indicator is a slim white quad across the outer band,
@@ -243,6 +248,7 @@ impl CdjApp {
             ui.ctx().pixels_per_point(),
         );
         if self
+            .inputs
             .jog_static_cache
             .as_ref()
             .is_none_or(|c| c.key != cache_key)
@@ -261,7 +267,7 @@ impl CdjApp {
                 jog_ref,
                 chrome,
             );
-            self.jog_static_cache = Some(JogStaticCache {
+            self.inputs.jog_static_cache = Some(JogStaticCache {
                 key: cache_key,
                 outer: outer.into_shapes(),
                 inner_mid: inner_mid.into_shapes(),
@@ -302,6 +308,15 @@ impl CdjApp {
         }
     }
 
+    /// The texture the jog display streams into: the active deck's on the
+    /// XDJ-AZ, the player's own elsewhere.
+    fn jog_texture_id(&self) -> Option<egui::TextureId> {
+        match &self.xdjaz_jog {
+            Some(jog) => jog.texture(self.deck),
+            None => self.textures.jog_id,
+        }
+    }
+
     /// Draws the jog LCD stream as an axis-aligned rect scaled from c0 alone, with pixels
     /// drawn only inside the c1/c2 silhouette mesh (see
     /// [`inner_lcd_silhouette_polygon`](geometry::inner_lcd_silhouette_polygon)).
@@ -320,7 +335,7 @@ impl CdjApp {
         if self.lcds_blanked {
             return None;
         }
-        let tex_id = self.textures.jog_id?;
+        let tex_id = self.jog_texture_id()?;
         let r_c0 = layout.sc(JOG_INNER_LCD_C0_RADIUS);
         let w = JOG_FB_W as f32;
         let h = JOG_FB_H as f32;

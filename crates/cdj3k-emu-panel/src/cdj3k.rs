@@ -9,10 +9,8 @@
 use crate::button::{Btn, POWER_ON};
 use crate::frame::{FrameBit, JogBrightness, MosiMap, RgbLamps, StepLedMask};
 use crate::lamp::Lamp;
-use crate::miso_frame::{self, fields, MisoCodec, PanelState, MISO_SIZE, ROTARY_IDLE};
-use crate::mosi_frame::{
-    LampState, LedProfile, LedProfiles, MosiCodec, StepLed, AZURE_BLUE_DIES, MOSI_SIZE,
-};
+use crate::miso_frame::{self, fields, MisoCodec, PanelState, ROTARY_IDLE};
+use crate::mosi_frame::{LampState, LedProfile, LedProfiles, MosiCodec, StepLed, AZURE_BLUE_DIES};
 use crate::spec::{Controls, JogBrake, ModelSpec, TouchSpace, TOUCH_FRAME_RANGE};
 
 /// Idle frame payload (bytes 0..62, before the CRC).
@@ -72,7 +70,7 @@ pub fn tempo_raw(travel: f32) -> u16 {
 
 /// Writes the CDJ-3000's analog fields for `state` into `f`, offset by `shift`
 /// bytes.
-pub(crate) fn write_fields(f: &mut [u8; MISO_SIZE], state: &PanelState, shift: usize) {
+pub(crate) fn write_fields(f: &mut [u8], state: &PanelState, shift: usize) {
     f[fields::DIRECTION + shift] = state.direction.as_byte();
     let jog = fields::JOG + shift;
     miso_frame::put_le(f, jog, state.jog.pos);
@@ -102,7 +100,7 @@ impl MisoCodec for Miso {
         }
     }
 
-    fn encode(&self, state: &PanelState) -> [u8; MISO_SIZE] {
+    fn encode(&self, state: &PanelState) -> Vec<u8> {
         let mut f = miso_frame::from_idle(&IDLE);
         miso_frame::press(&mut f, state);
         write_fields(&mut f, state, 0);
@@ -111,7 +109,7 @@ impl MisoCodec for Miso {
             miso_frame::set_bit(&mut f, POWER_ON, false);
         }
         miso_frame::stamp_crc(&mut f, 62, false);
-        f
+        f.to_vec()
     }
 }
 
@@ -166,7 +164,7 @@ pub(crate) const LED_TRACK_SEARCH: LedBit = (9, 0x04);
 pub(crate) const LED_REV: LedBit = (9, 0x10);
 
 /// The step a 2-bit LED field reads at an already-shifted offset.
-fn step_at(frame: &[u8; MOSI_SIZE], led: StepLedMask) -> StepLed {
+fn step_at(frame: &[u8], led: StepLedMask) -> StepLed {
     let bits = frame[led.byte] & led.full;
     if bits == led.full {
         StepLed::Full
@@ -178,7 +176,7 @@ fn step_at(frame: &[u8; MOSI_SIZE], led: StepLedMask) -> StepLed {
 }
 
 /// The jog ring's step, from the level `jog` encodes: 0 off, 1 dim, 2 full.
-fn jog_step(frame: &[u8; MOSI_SIZE], jog: JogBrightness, bit_shift: usize) -> StepLed {
+fn jog_step(frame: &[u8], jog: JogBrightness, bit_shift: usize) -> StepLed {
     StepLed::from_level(match jog {
         JogBrightness::Bits { byte, dim, bright } => {
             match frame[byte + bit_shift] & (dim | bright) {
@@ -252,12 +250,23 @@ const WIRING: [(Lamp, Wire); Lamp::ALL.len()] = [
     (Lamp::Rotary, Wire::Rgb(|l| l.rotary)),
     (Lamp::Standby, Wire::Absent),
     (Lamp::Eject, Wire::Absent),
+    (Lamp::PadHotCue, Wire::Absent),
+    (Lamp::PadBeatLoop, Wire::Absent),
+    (Lamp::PadSlipLoop, Wire::Absent),
+    (Lamp::PadBeatJump, Wire::Absent),
+    (Lamp::VinylSpeedAdjust, Wire::Absent),
+    (Lamp::DeckSelectLeft, Wire::Absent),
+    (Lamp::DeckSelectRight, Wire::Absent),
+    (Lamp::Load1, Wire::Absent),
+    (Lamp::Load2, Wire::Absent),
+    (Lamp::Load3, Wire::Absent),
+    (Lamp::Load4, Wire::Absent),
 ];
 
 /// The CDJ-3000 family's codec: each lamp at its CDJ-3000 bit moved by
 /// [`MosiMap::bit_shift`], or at the RGB base the map names.
 impl MosiCodec for MosiMap {
-    fn lamp(&self, f: &[u8; MOSI_SIZE], lamp: Lamp) -> Option<LampState> {
+    fn lamp(&self, f: &[u8], lamp: Lamp) -> Option<LampState> {
         let bit = |(byte, mask): LedBit| Some(LampState::Bit(f[byte + self.bit_shift] & mask != 0));
         let rgb = |base: Option<usize>| base.map(|b| LampState::Rgb(f[b], f[b + 1], f[b + 2]));
         match WIRING[lamp as usize].1 {
@@ -320,6 +329,7 @@ pub const SPEC: ModelSpec = ModelSpec {
     emmc_index: 1,
     system_rev_env: Some("rev_kernel"),
     firmware_file_names: &["CDJ3K"],
+    decks: 1,
     miso: &Miso,
     mosi: &MOSI,
     leds: LedProfiles::uniform(PAD_LED),

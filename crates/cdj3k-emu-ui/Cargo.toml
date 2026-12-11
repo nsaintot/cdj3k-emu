@@ -26,6 +26,8 @@ bytemuck = "1"
 glow = "0.17"
 # Encodes screenshots for CDJ3K_SCREENSHOT. It is the version muda already uses.
 png = "0.17"
+# Decodes the XDJ-AZ's jog display artwork. image and tiff already depend on it.
+zune-jpeg = "0.5"
 puffin = "0.19"
 puffin_http = "0.16"
 serde_json = "1"

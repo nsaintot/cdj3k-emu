@@ -3,8 +3,8 @@
 # Patch 02: install dropbear where the firmware lacks it, and fix the host key.
 #
 # Most rootfs images ship /usr/sbin/dropbear with its unit, disabled. The
-# CDJ-1500X rootfs has no SSH server: its OpenSSH binaries are removed and
-# only /etc/ssh is left. It gets the bundled dropbear_aarch64 (built by
+# CDJ-1500X and XDJ-AZ rootfs have no SSH server (the CDJ-1500X keeps only
+# /etc/ssh). They get the bundled dropbear_aarch64 (built by
 # dropbear/build.sh) and a unit, so every rootfs carries the same disabled
 # daemon, which 03-dropbear-enable.sh turns on.
 #
@@ -17,7 +17,7 @@ set -euo pipefail
 : "${PATCH_ASSETS_DIR:?PATCH_ASSETS_DIR must be set by dispatcher}"
 : "${APP_SLUG:?APP_SLUG must be set by dispatcher}"
 
-if [[ "$APP_SLUG" == cdj1500x ]]; then
+if [[ "$APP_SLUG" == cdj1500x || "$APP_SLUG" == xdjaz ]]; then
     # dropbear_aarch64 is in PATCH_ASSETS_DIR in a bundle, or in guest/out/ in
     # a dev checkout.
     if [[ -f "$PATCH_ASSETS_DIR/dropbear_aarch64" ]]; then

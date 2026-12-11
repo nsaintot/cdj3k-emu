@@ -98,7 +98,8 @@ static int do_open(const char *pathname, int flags, mode_t mode) {
         /* subucom_virt.ko serves the sub-CPU device. Remember the fd so that
          * read() can take the touch coordinates out of the frames. */
         if (strcmp(pathname, SUBUCOM_SPI_PATH) == 0
-            || strcmp(pathname, SUBUCOM_SPI_PATH_1500X) == 0) {
+            || (strcmp(pathname, SUBUCOM_SPI_PATH_1500X) == 0
+                && deck_model() == DECK_MODEL_CDJ1500X)) {
             int fd = sys_openat(pathname, flags, 0);
             if (fd >= 0) {
                 __atomic_store_n(&g_subucom_fd, fd, __ATOMIC_RELEASE);

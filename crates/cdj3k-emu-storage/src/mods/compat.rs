@@ -214,6 +214,16 @@ mod tests {
         let d = declared("compat = { cdj3k = \"*\" }");
         assert!(!d.check(Model::Cdj1500x, Some("1.10")).runs());
         assert!(!d.check(Model::Cdj1500x, None).runs());
+        assert!(!d.check(Model::XdjAz, Some("2.00")).runs());
+    }
+
+    #[test]
+    fn every_model_slug_is_a_key() {
+        for m in Model::ALL {
+            let d = declared(&format!("[compat]\n{} = \"*\"\n", m.slug()));
+            assert_eq!(d.check(m, Some("2.00")), Compat::Compatible, "{m}");
+        }
+        assert!(parse("[compat]\nxdjaz = \">=2.00\"\n").is_ok());
     }
 
     #[test]

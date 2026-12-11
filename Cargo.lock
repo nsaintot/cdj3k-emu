@@ -717,6 +717,7 @@ dependencies = [
  "puffin",
  "puffin_http",
  "serde_json",
+ "zune-jpeg",
 ]
 
 [[package]]

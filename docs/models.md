@@ -8,13 +8,15 @@
 ## A model is a spec
 
 `cdj3k_emu_panel::Model` names a player; its `ModelSpec` (`cdj3k.rs`,
-`cdj3kx.rs`, `cdj1500x.rs`) carries everything that differs: framebuffer size,
-touch space, the U-Boot `model` and system-revision variables, the eMMC's
-device number, the `.UPD` file names, the MISO encoder, the MOSI decoder and
-the LED profiles. Consumers read the spec and do not match on the model; the
-only matches are `Model::spec`, the slate lookup (`slate::for_model`) and the
-panel window's autosave name. To add a player, write a spec with its encoder,
-add a `Model` variant and add a slate.
+`cdj3kx.rs`, `cdj1500x.rs`, `xdjaz.rs`) carries everything that differs:
+framebuffer size, touch space, the U-Boot `model` and system-revision
+variables, the eMMC's device number, the `.UPD` file names, the MISO encoder,
+the MOSI decoder and the LED profiles. Consumers read the spec and do not
+match on the model. The only matches are `Model::spec`, the slate lookup
+(`slate::for_model`), the eMMC layout and U-Boot variables (`emmc.rs`), the
+XDJ-AZ's jog displays and the panel window's autosave name. To add a player,
+write a spec with its encoder, add a `Model` variant, add a slate and add the
+model to `emmc.rs`.
 
 The MISO encoder is a `MisoCodec`: the UI describes the panel in a
 model-neutral `PanelState` and the player's encoder writes its frame, so each
@@ -24,7 +26,12 @@ of its power flag, live in its own spec file.
 The MOSI decoder is its mirror, a `MosiCodec`: the UI names a `Lamp` and the
 player's decoder answers with a `LampState` (a bit, a step, a value or a
 colour), or `None` for a lamp the player lacks. The CDJ-3000 and the
-CDJ-3000X share one decoder over a `MosiMap` each; the CDJ-1500X has its own.
+CDJ-3000X share one decoder over a `MosiMap` each; the CDJ-1500X and the
+XDJ-AZ each have their own.
+
+The XDJ-AZ is a two-deck unit. Its codecs answer per deck
+(`MisoCodec::deck_button`, `MosiCodec::deck_lamp`, deck 0 first), and
+`PanelState` carries the second deck's jog and tempo fader.
 
 ## Shell
 
@@ -47,23 +54,23 @@ Every deck boots the same bundled 6.6 kernel through the same QEMU config,
 missing core fails that `taskset` call. What differs is
 the Pioneer image (rootfs and player app) and what the spec feeds into it.
 
-| | CDJ-3000 | CDJ-3000X | CDJ-1500X |
-|---|---|---|---|
-| SoC | RK3399 | RK3399 | RK3566 |
-| Player unit / process | `EP122.service` / `EP122` | `EP145.service` / `EP145` | `EP166.service` / `EP166` |
-| `.UPD` name | `CDJ3K…` | `CDJ3000X…` | `CDJ1500X…`, `EP166…` |
-| Initramfs in the `.UPD` | in the kernel of `images.tar.gz` | in the kernel of `images.tar.gz` | the ramdisk of the FIT `images/boot.img` |
-| U-Boot `model` | `CDJ3K-RK3399` | `CDJ3000X` | the product UUID `6516d11b-…` |
-| System revision variable | `rev_kernel` | `rev_system` | none |
-| eMMC (`virtio_blk.emmc_index`) | `mmcblk1` | `mmcblk1` | `mmcblk0` |
-| Framebuffer (`Model::main_lcd`) | 1280x720 | 1280x800 | 1280x800 |
-| Touch | the sub-CPU frame, read by the app | a `gt928` input device the shim synthesises | as the CDJ-3000X |
-| Sub-CPU device | `/dev/subucom_spi1.0` | `/dev/subucom_spi1.0` | `/dev/subucom_spi3.0` |
-| `subucom_virt.ko model=` | `cdj3k` | `cdj3kx` (the shifted frame, below) | `cdj1500x` (a frame of its own, below) |
+| | CDJ-3000 | CDJ-3000X | CDJ-1500X | XDJ-AZ |
+|---|---|---|---|---|
+| SoC | RK3399 | RK3399 | RK3566 | RK3399 |
+| Player unit / process | `EP122.service` / `EP122` | `EP145.service` / `EP145` | `EP166.service` / `EP166` | `EP147.service` / `EP147` |
+| `.UPD` name | `CDJ3K…` | `CDJ3000X…` | `CDJ1500X…`, `EP166…` | `XDJAZ…`, `EP147…` |
+| Initramfs in the `.UPD` | in the kernel of `images.tar.gz` | in the kernel of `images.tar.gz` | the ramdisk of the FIT `images/boot.img` | in the kernel of `images.tar.gz` |
+| U-Boot `model` | `CDJ3K-RK3399` | `CDJ3000X` | the product UUID `6516d11b-…` | `XDJAZ` |
+| System revision variable | `rev_kernel` | `rev_system` | none | `rev_system` |
+| eMMC (`virtio_blk.emmc_index`) | `mmcblk1` | `mmcblk1` | `mmcblk0` | `mmcblk1` |
+| Framebuffer (`Model::main_lcd`) | 1280x720 | 1280x800 | 1280x800 | 1280x800 |
+| Touch | the sub-CPU frame, read by the app | a `gt928` input device the shim synthesises | as the CDJ-3000X | as the CDJ-3000X |
+| Sub-CPU device | `/dev/subucom_spi1.0` | `/dev/subucom_spi1.0` | `/dev/subucom_spi3.0` | `/dev/subucom_spi1.0`, `spi2.0`, `spi3.0`, `spi5.0` |
+| `subucom_virt.ko model=` | `cdj3k` | `cdj3kx` (the shifted frame, below) | `cdj1500x` (a frame of its own, below) | `xdjaz` (four bus frames, below) |
 
-The CDJ-3000X's panel is 800x1280 portrait, rotated by `apl_start.sh` with
-xrandr; on the virtual output those calls fall through and virtio-gpu scans
-out landscape.
+The CDJ-3000X's and the XDJ-AZ's panels are 800x1280 portrait, rotated by
+`apl_start.sh` with xrandr; on the virtual output those calls fall through
+and virtio-gpu scans out landscape.
 
 One patch set (`initramfs-patch/patch-rootfs.d/`) serves every image. The
 dispatcher (`patch-rootfs.sh`) finds the player's unit and exports `APP_UNIT`,
@@ -72,12 +79,12 @@ install the LD_PRELOAD drop-in under it and pass the slug on. Where the
 images differ, a step checks what the rootfs holds, not the model:
 
 - Patch 25 removes the stock Xorg `taskset` pins (core 3 on the CDJ-3000,
-  core 5 on the CDJ-3000X) where the image has them, because the player's
-  real-time threads on the pinned core starve Xorg.
+  core 5 on the CDJ-3000X and the XDJ-AZ) where the image has them, because
+  the player's real-time threads on the pinned core starve Xorg.
 - Patch 23 creates `/var/net_mlan0_state.dat` only when the image carries
-  `wlan-monitor.sh` (the CDJ-3000X's and the CDJ-1500X's do), and masks
-  whichever unit runs it: `start-mlan0.service` on the CDJ-3000X,
-  `start-wlan.service` on the CDJ-1500X.
+  `wlan-monitor.sh` (the CDJ-3000X's, the CDJ-1500X's and the XDJ-AZ's do),
+  and masks whichever unit runs it: `start-mlan0.service` on the CDJ-3000X
+  and the XDJ-AZ, `start-wlan.service` on the CDJ-1500X.
   It also gives those images an `mlan0` interface: the kernel's built-in
   dummy interface, renamed at boot and left down, with eth0's address made
   local. Without it, service mode's version page re-runs `ifconfig mlan0`
@@ -89,12 +96,18 @@ images differ, a step checks what the rootfs holds, not the model:
 
 A few steps check the slug, because the images do not show the difference:
 
-- Patch 02 installs the bundled `dropbear_aarch64` on the CDJ-1500X, which
-  ships no SSH server.
+- Patch 02 installs the bundled `dropbear_aarch64` on the CDJ-1500X and the
+  XDJ-AZ, which ship no SSH server.
 - Patch 14 reads the staged cabinet from the partition the deck's layout
   leaves free (see [Storage](storage.md)).
 - Patch 16 sets Xorg's `AccelMethod` to `none` on the CDJ-1500X, whose
   modesetting build cannot allocate EXA pixmaps on virtio-gpu.
+- Patch 18 writes the XDJ-AZ's `/etc/asound.conf`. EP147 waits until it can
+  open the 10-channel output `outs` and the input `default`, and the shipped
+  file binds them to a sound card the guest does not have. The patch sums the
+  four deck pairs of `outs` to stereo on card 0 and serves `default`'s
+  capture from the `null` plugin. The mixer's faders and levels do not apply
+  to this stream.
 - Patch 26 makes the CDJ-1500X's `Startup` read a missing ERP_RW GPIO as 0;
   otherwise it starts the USB updater, which `pre-setting.service` waits on.
 
@@ -117,8 +130,8 @@ offset.
   button here (`Btn::Usb2Stop`).
 - Power: once the power-on bit has been set, the CDJ-3000X runs its shutdown
   preparation when it drops. The guest forwarder checks power at the
-  CDJ-3000's position on both RK3399 decks, so the encoder drops it there
-  too.
+  CDJ-3000's position on the CDJ-3000 and the CDJ-3000X, so the encoder drops
+  it there too.
 - MOSI: the bitfield and the RGB triplets are shifted. The jog-ring level is a
   byte of its own, and PLAY, CUE and the selector ring are RGB lamps where the
   CDJ-3000 has single bits.
@@ -138,6 +151,29 @@ codecs (`cdj1500x::Miso`, `cdj1500x::Mosi`) hold the layout.
   CRC-16/X-25 big-endian at 24-25 (`subucom_virt.ko model=cdj1500x` stamps
   the same).
 - The platter has no JOG ADJUST knob: its brake is fixed (`JogBrake::Fixed`).
+
+## XDJ-AZ sub-CPU frames
+
+The XDJ-AZ's panel reaches EP147 over four SPI buses, each a 128-byte frame
+that the app reads as 152 bytes. On `ctrl.sock` a frame is the four bus
+frames in a fixed slot order, 608 bytes in each direction; the codecs
+(`xdjaz::Miso`, `xdjaz::Mosi`) hold the layout, and
+[subucom](subucom.md#xdj-az-buses) lists the buses.
+
+- MISO: each bus has its own idle frame (`ERP_IDLE`, `DECK2_IDLE`,
+  `MIXER_IDLE` and `DECK1_IDLE` in `xdjaz.rs`, joined in `xdjaz::IDLE`)
+  and its own CRC-16/X-25, little-endian, after its payload. A `FrameBit` is
+  an offset in the whole 608-byte frame (`xdjaz::at(slot, byte)`).
+- Touch and power: the encoder writes the touch words (`xdjaz::TOUCH_AT`) and
+  the power flag (`xdjaz::POWER_FLAG`) into the erp bus past its 128 bytes.
+  The guest reads them there and clears them before EP147 reads the frame.
+- MOSI: the four buses in slot order, each holding its latest write
+  zero-padded to 152 bytes. The guest sends one frame for every write that
+  changes a bus, in order, so the host sees each piece of a jog display
+  message.
+- Controls: there is no BEAT LOOP encoder, direction lever or VINYL SPEED
+  ADJUST knob. VINYL SPEED ADJUST is a button, and the jog brake is
+  adjustable.
 
 ## Slates
 

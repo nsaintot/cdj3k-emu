@@ -157,9 +157,13 @@ pub(super) fn draw_right_sections(
     // ── Static labels and chrome (rebuilt only on resize) ─────────────────
     let ppp = ui.ctx().pixels_per_point();
     let ctx = ui.ctx().clone();
-    app.frame_shape_count += app.caches.right_statics.paint(p, layout, ppp, |list| {
-        statics::collect_right_statics(list, &ctx, layout);
-    });
+    app.frame_shape_count += app
+        .inputs
+        .caches
+        .right_statics
+        .paint(p, layout, ppp, |list| {
+            statics::collect_right_statics(list, &ctx, layout);
+        });
 
     nav_rotary::draw_nav_rotary(app, ui, p, layout);
     draw_vinyl_speed::draw_vinyl_speed_adj(app, ui, p, layout, VINYL_SPEED_PLACE);

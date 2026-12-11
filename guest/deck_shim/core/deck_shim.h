@@ -41,6 +41,8 @@
 #include <poll.h>
 #include <sched.h>
 
+#include "../../modules/subucom_virt/xdjaz_frame.h"
+
 /* ------------------------------------------------------------------ */
 /* Configuration macros                                               */
 /* ------------------------------------------------------------------ */
@@ -181,7 +183,8 @@ typedef struct {
 /* ------------------------------------------------------------------ */
 
 #define SUBUCOM_SPI_PATH        "/dev/subucom_spi1.0"
-/* Models with a 32-byte frame on another bus (e.g. the CDJ-1500X). */
+/* The CDJ-1500X's 32-byte frame is on another bus. On the XDJ-AZ this node is
+ * the mixer bus, and spi1.0 carries the frame with the touch words. */
 #define SUBUCOM_SPI_PATH_1500X  "/dev/subucom_spi3.0"
 
 /* ------------------------------------------------------------------ */
@@ -389,8 +392,8 @@ extern int            g_gpiodrv_wr;
 extern int            g_gpiodrv_active[MAX_GPIODRV_FDS];
 
 /* The sub-CPU fd, remembered at open() so that read() can see the frames the
- * touch events are built from. subucom_virt.ko serves it, and the shim does
- * not intercept it. */
+ * touch events are built from: spi1.0, or spi3.0 on the CDJ-1500X.
+ * subucom_virt.ko serves it, and the shim does not intercept it. */
 extern int            g_subucom_fd;
 
 /* ------------------------------------------------------------------ */
@@ -408,6 +411,7 @@ typedef enum {
     DECK_MODEL_CDJ3K = 1,    /* CDJ-3000 */
     DECK_MODEL_CDJ3KX = 2,   /* CDJ-3000X */
     DECK_MODEL_CDJ1500X = 3, /* CDJ-1500X */
+    DECK_MODEL_XDJAZ = 4,    /* XDJ-AZ */
 } deck_model_t;
 
 /* The result is cached after the first call. It is DECK_MODEL_CDJ3K when the
@@ -450,12 +454,23 @@ long shim_read_sysfs_long(const char *path);
  * the weak symbols stay NULL and the core skips the touch path. Every device
  * detail, such as the node name, the event codes and the frame offsets,
  * belongs to the model directory.
+ *
+ * deck_touch_publish receives every frame the app reads from the sub-CPU fd,
+ * before the app sees it. It may clear the emulator's own fields from the
+ * frame, as it does on the XDJ-AZ.
+ *
+ * deck_touch_frame_len returns how many bytes of the frame the touch words
+ * need, or 0. When the app reads fewer, the core reads that many into its
+ * own buffer, publishes them and gives the app the bytes it asked for. It is
+ * at most DECK_TOUCH_FRAME_MAX.
  */
+#define DECK_TOUCH_FRAME_MAX XDJAZ_BUS_LEN
 __attribute__((weak)) int  deck_touch_owns_path(const char *path);
 __attribute__((weak)) int  deck_touch_open(int flags);
 __attribute__((weak)) int  deck_touch_is_fd(int fd);
 __attribute__((weak)) void deck_touch_close(int fd);
-__attribute__((weak)) void deck_touch_publish(const unsigned char *frame, size_t n);
+__attribute__((weak)) void deck_touch_publish(unsigned char *frame, size_t n);
+__attribute__((weak)) size_t deck_touch_frame_len(void);
 
 /* ------------------------------------------------------------------ */
 /* Function prototypes - fd helpers (fd.c)                            */

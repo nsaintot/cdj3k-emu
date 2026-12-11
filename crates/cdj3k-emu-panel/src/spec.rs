@@ -85,6 +85,8 @@ pub struct ModelSpec {
     /// file's name against these, because a `.UPD` is a bare LUKS container
     /// whose header names no product.
     pub firmware_file_names: &'static [&'static str],
+    /// The decks the unit plays: 1 for a single player, 2 for the XDJ-AZ.
+    pub decks: usize,
     /// How the player's sub-CPU frames the panel's controls.
     pub miso: &'static dyn MisoCodec,
     /// How the player's sub-CPU frames the panel's lamps.

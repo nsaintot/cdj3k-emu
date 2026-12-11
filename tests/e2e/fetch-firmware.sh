@@ -3,7 +3,7 @@
 # and print the path of its .UPD.
 #
 # Usage: fetch-firmware.sh <model> [release] [--pin]
-#   model     cdj3k, cdj3kx or cdj1500x
+#   model     cdj3k, cdj3kx, cdj1500x or xdjaz
 #   release   such as 3.20; the newest release in AlphaTheta's list by default
 #   --pin     add the archive's SHA-256 to firmware.sha256 when it has none
 #
@@ -26,8 +26,9 @@ case "$model" in
 cdj3k) product=CDJ-3000 ;;
 cdj3kx) product=CDJ-3000X ;;
 cdj1500x) product=CDJ-1500X ;;
+xdjaz) product=XDJ-AZ ;;
 *)
-    echo "usage: fetch-firmware.sh cdj3k|cdj3kx|cdj1500x [release] [--pin]" >&2
+    echo "usage: fetch-firmware.sh cdj3k|cdj3kx|cdj1500x|xdjaz [release] [--pin]" >&2
     exit 2
     ;;
 esac

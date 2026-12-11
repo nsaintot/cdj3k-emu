@@ -45,8 +45,8 @@ use crate::button::Btn;
 use crate::cdj3kx;
 use crate::frame::FrameBit;
 use crate::lamp::Lamp;
-use crate::miso_frame::{self, MisoCodec, PanelState, MISO_SIZE};
-use crate::mosi_frame::{LampState, MosiCodec, StepLed, MOSI_SIZE};
+use crate::miso_frame::{self, jog_period, MisoCodec, PanelState};
+use crate::mosi_frame::{LampState, MosiCodec, StepLed};
 use crate::spec::{Controls, JogBrake, ModelSpec, TouchSpace};
 
 /// The emulator's power flag. When it is clear, the guest forwarder powers the
@@ -83,21 +83,9 @@ pub const JOG_PULSES_PER_REV: f64 = 900.0 * JOG_SPEED_PER_TURN;
 /// Service mode's jog load check expects the speed to fall from 3 to 1.5
 /// within 100-150 ms; this brake takes 125 ms.
 const JOG_STOP_SECS: f32 = 0.125 * JOG_SPEED_PER_TURN as f32 / 1.5;
-/// The period word of a stopped jog.
-const JOG_STOPPED: u16 = 0xFFFF;
-
-/// The jog's period word for `rps` turns a second.
-fn jog_period(rps: f32) -> u16 {
-    let us = 1.0e6 / (JOG_PULSES_PER_REV * f64::from(rps.abs()));
-    if us.is_finite() && us < f64::from(JOG_STOPPED) {
-        us.round() as u16
-    } else {
-        JOG_STOPPED
-    }
-}
 
 /// Writes a 14-bit tempo word at `at`, high byte first.
-fn put_tempo_word(f: &mut [u8; MISO_SIZE], at: usize, v: u16) {
+fn put_tempo_word(f: &mut [u8], at: usize, v: u16) {
     miso_frame::put_be(f, at, v & 0x3FFF);
 }
 
@@ -152,7 +140,7 @@ impl MisoCodec for Miso {
         BUTTONS.iter().find(|(b, _)| *b == btn).map(|(_, bit)| *bit)
     }
 
-    fn encode(&self, state: &PanelState) -> [u8; MISO_SIZE] {
+    fn encode(&self, state: &PanelState) -> Vec<u8> {
         let mut f = miso_frame::from_idle(&IDLE);
         miso_frame::press(&mut f, state);
         miso_frame::put_be(&mut f, BROWSE_AT, state.rotary);
@@ -163,7 +151,11 @@ impl MisoCodec for Miso {
         let jog = &state.jog;
         let pulses = (jog.revs * JOG_PULSES_PER_REV).floor().rem_euclid(65536.0) as u16;
         miso_frame::put_be(&mut f, JOG_POS_AT, pulses);
-        miso_frame::put_be(&mut f, JOG_PERIOD_AT, jog_period(jog.rps));
+        miso_frame::put_be(
+            &mut f,
+            JOG_PERIOD_AT,
+            jog_period(jog.rps, JOG_PULSES_PER_REV),
+        );
         miso_frame::set_bit(&mut f, JOG_TOUCH, jog.touched);
         miso_frame::set_bit(&mut f, JOG_FORWARD, jog.rps > 0.0);
         if let Some((x, y)) = state.touch {
@@ -175,7 +167,7 @@ impl MisoCodec for Miso {
             miso_frame::set_bit(&mut f, POWER_FLAG, false);
         }
         miso_frame::stamp_crc(&mut f, CRC_AT, true);
-        f
+        f.to_vec()
     }
 }
 
@@ -283,6 +275,17 @@ const WIRING: [(Lamp, Wire); Lamp::ALL.len()] = [
     (Lamp::Rotary, Wire::Absent),
     (Lamp::Standby, Wire::Bit(LED_STANDBY)),
     (Lamp::Eject, Wire::Step(EJECT_STEP)),
+    (Lamp::PadHotCue, Wire::Absent),
+    (Lamp::PadBeatLoop, Wire::Absent),
+    (Lamp::PadSlipLoop, Wire::Absent),
+    (Lamp::PadBeatJump, Wire::Absent),
+    (Lamp::VinylSpeedAdjust, Wire::Absent),
+    (Lamp::DeckSelectLeft, Wire::Absent),
+    (Lamp::DeckSelectRight, Wire::Absent),
+    (Lamp::Load1, Wire::Absent),
+    (Lamp::Load2, Wire::Absent),
+    (Lamp::Load3, Wire::Absent),
+    (Lamp::Load4, Wire::Absent),
 ];
 
 /// The CDJ-1500X's MOSI decoder.
@@ -290,7 +293,7 @@ const WIRING: [(Lamp, Wire); Lamp::ALL.len()] = [
 pub struct Mosi;
 
 impl MosiCodec for Mosi {
-    fn lamp(&self, f: &[u8; MOSI_SIZE], lamp: Lamp) -> Option<LampState> {
+    fn lamp(&self, f: &[u8], lamp: Lamp) -> Option<LampState> {
         let step = |(byte, shift): (usize, u32)| {
             Some(LampState::Step(match (f[byte] >> shift) & 0x03 {
                 0 => StepLed::Off,
@@ -323,6 +326,7 @@ pub const SPEC: ModelSpec = ModelSpec {
     system_rev_env: None,
     // `CDJ1500Xv110.UPD`; the updater also takes `EP166v….UPD`.
     firmware_file_names: &["CDJ1500X", "EP166"],
+    decks: 1,
     miso: &Miso,
     mosi: &Mosi,
     leds: cdj3kx::SPEC.leds,
@@ -342,6 +346,7 @@ pub const SPEC: ModelSpec = ModelSpec {
 mod tests {
     use super::*;
     use crate::miso_frame::JogState;
+    use crate::mosi_frame::MOSI_SIZE;
     use crate::Model;
 
     /// `WIRING[lamp as usize]` is that lamp's wire.
@@ -373,10 +378,11 @@ mod tests {
     #[test]
     fn the_jog_period_is_the_pulse_time_at_the_platters_speed() {
         let rps = (11.111 / JOG_SPEED_PER_TURN) as f32;
-        assert_eq!(jog_period(0.0), JOG_STOPPED);
-        assert_eq!(jog_period(rps), 100);
-        assert_eq!(jog_period(-rps), 100);
-        assert_eq!(jog_period(0.001), JOG_STOPPED);
+        let period = |rps| jog_period(rps, JOG_PULSES_PER_REV);
+        assert_eq!(period(0.0), miso_frame::JOG_PERIOD_STOPPED);
+        assert_eq!(period(rps), 100);
+        assert_eq!(period(-rps), 100);
+        assert_eq!(period(0.001), miso_frame::JOG_PERIOD_STOPPED);
         let at = |revs: f64, rps: f32, touched: bool| {
             Model::Cdj1500x.encode(&PanelState {
                 jog: JogState {
@@ -422,7 +428,7 @@ mod tests {
     /// and 511: the wiper at 0, [`TEMPO_TOP`] and the detent reading.
     #[test]
     fn the_tempo_wiper_spans_the_travel_around_the_detent() {
-        let word = |f: &[u8; MISO_SIZE], at: usize| u16::from_be_bytes([f[at], f[at + 1]]);
+        let word = |f: &[u8], at: usize| u16::from_be_bytes([f[at], f[at + 1]]);
         for (travel, wiper) in [(0.0, 0), (0.5, TEMPO_DETENT), (1.0, TEMPO_TOP)] {
             let f = Model::Cdj1500x.encode(&PanelState {
                 tempo: travel,

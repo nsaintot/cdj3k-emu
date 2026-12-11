@@ -102,11 +102,11 @@ Each instance has a 29.1 GB sparse qcow2 image (`emmc::EMMC_SIZE`). Its layout i
 the deck's own eMMC (`emmc::layout`), so the Pioneer init scripts find the
 partition numbers they expect. The guest kernel names the disk as each
 model's scripts expect:
-`mmcblk1` on the CDJ-3000 and CDJ-3000X, `mmcblk0` on the CDJ-1500X, whose udev
-rules take `mmcblk1` for the SD card (`virtio_blk.emmc_index`, from
+`mmcblk1` on the CDJ-3000, CDJ-3000X and XDJ-AZ, `mmcblk0` on the CDJ-1500X,
+whose udev rules take `mmcblk1` for the SD card (`virtio_blk.emmc_index`, from
 `ModelSpec::emmc_index`).
 
-CDJ-3000 / CDJ-3000X:
+CDJ-3000, CDJ-3000X and XDJ-AZ:
 
 | # | Size | Name | FS | Purpose |
 |---|---|---|---|---|
@@ -139,12 +139,12 @@ A valid U-Boot env image is written where `/etc/fw_env.config` in the
 firmware places it (`emmc::UBOOT_ENV_OFFSET`, `UBOOT_ENV_SIZE`). It holds a
 CRC32-LE of the rest, then NUL-separated `key=value` pairs (`emmc::uboot_vars`).
 
-- On the CDJ-3000 and CDJ-3000X the variables include `bootcmd_emmc`,
+- On the CDJ-3000, CDJ-3000X and XDJ-AZ the variables include `bootcmd_emmc`,
   `bootargs_emmc`, `kernel_addr_r`, `fdt_addr_r`, the per-instance
   `serial_number` (`DJMP{instance_id:06}EH`) and firmware metadata read from
   the .UPD ISO: the `miniloader` MD5, `release`, `rev_apl` and the system
   revision under the model's `system_rev_env` (`rev_kernel` on the CDJ-3000,
-  `rev_system` on the CDJ-3000X, as each deck's updater writes it).
+  `rev_system` on the CDJ-3000X and XDJ-AZ, as each deck's updater writes it).
 - On the CDJ-1500X the variables are those of a real unit: its product UUID as
   `model`, `model_name` and the RK3568 board. There is no release or revision,
   because its scripts read them from the rootfs.
@@ -179,8 +179,8 @@ Every cabinet of a model descends from the container its firmware ships: each
 has the same UUID and master key, and a different keyslot. The shipped keyslot
 opens with the factory passphrase that `genkey_pb` computes,
 `sha512hex(model_env + sha512hex(seed))` (`vendor_passphrase`). The seed is
-the package's `images/images.tar.gz` on the CDJ-3000X and its 129-byte
-`images/app.hash` on the CDJ-1500X, which ships no tarball
+the package's `images/images.tar.gz` on the CDJ-3000X and XDJ-AZ, and its
+129-byte `images/app.hash` on the CDJ-1500X, which ships no tarball
 (`read_cabinet_seed`). The install therefore needs the seed from the same
 package. The install opens that slot to recover the master key, mints the slot's SoC serial, adds a keyslot for
 `sha512hex((model_env + serial) x (N+1))` (`cabinet_passphrase`), and stages
@@ -275,7 +275,7 @@ request number that grows by one with each request. `cfgd`:
 
 1. writes `umount /dev/sdb` to `/proc/udev_usb1`;
 2. waits up to 5 s for the app to close its files and remove the mounts it
-   placed inside the drive;
+   placed inside the drive (the XDJ-AZ binds its streaming caches there);
 3. syncs and unmounts `/media/usb/sd*`, innermost first, lazily only if a
    mount stays busy;
 4. answers `usb_detached <n>` with the same number.
@@ -289,6 +289,10 @@ the previous medium was a physical disk, the host remounts it.
 
 `usb-external-attach.sh` always rescans the partition table first: the kernel
 keeps the previous medium's partitions until a rescan.
+
+The XDJ-AZ's own `device-mount.sh` treats every `sd*` disk as a USB drive.
+Patch 34 makes `98-local.rules` skip virtio disks, so only
+`usb-external-attach.sh` mounts the slot.
 
 ### Virtual mode
 
@@ -413,7 +417,7 @@ settings.
 | `audio_device_uid` | the host's device id or empty | empty | Output device: CoreAudio UID (`out.device-uid=`), PipeWire node (`out.name=`), WASAPI endpoint id (`out.dev=`) |
 | `alc_enabled` | `0` / `1` | `1` | "Enable ALC (Experimental)": pushes `audio_sync_enabled` to guest sysfs at boot |
 | `haptic_enabled` | `0` / `1` | `1` | "Jog Haptics": Force Touch detent clicks |
-| `model` | `cdj3k` / `cdj3kx` / `cdj1500x` or empty | empty | The model of the slot's installation; the app opens the slot as that model |
+| `model` | `cdj3k` / `cdj3kx` / `cdj1500x` / `xdjaz` or empty | empty | The model of the slot's installation; the app opens the slot as that model |
 | `firmware_release` | e.g. `3.20` or empty | empty | The release the installation came from, as `IMAGES/RELEASE.TXT` gives it |
 | `fs` | `u32` | `0` | The guest feature set the slot was installed with. When it is lower than the app's, the slot is outdated and boots without mods until it is reinstalled. |
 | `mods_enabled` | `0` / `1` | `1` | "Enable Mods": whether the slot boots with its enabled mods |

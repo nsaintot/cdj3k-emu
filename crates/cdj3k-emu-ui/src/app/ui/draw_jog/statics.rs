@@ -5,7 +5,7 @@ use egui::{Align2, Color32, FontFamily, FontId, Pos2, Rect, Shape, Stroke, Vec2}
 
 use super::super::draw_cache::ShapeList;
 use super::super::{
-    draw_rotary_control_collect, paint_double_circle_ring_collect, DoubleBorderSpec,
+    compass_unit, draw_rotary_control_collect, paint_double_circle_ring_collect, DoubleBorderSpec,
     RotaryControlSpec, RotaryGearSpec, RotaryIndicatorSpec, RotaryTickSpec, StrokeSpec, UiScale,
     COL_BTN_TEXT, COL_DARK, COL_JOG_BODY, COL_LCD_BG, COL_SILVER, COL_WHITE,
 };
@@ -33,14 +33,6 @@ pub(super) const JOG_NAV_ARROW_LABEL_LEFT_X: f32 = 0.13;
 pub(super) const JOG_NAV_ARROW_LABEL_RIGHT_X: f32 = 0.865;
 pub(super) const JOG_NAV_ARROW_LABEL_V: f32 = 0.902;
 pub(super) const JOG_NAV_ARROW_LABEL_FONT_SIZE: f32 = 34.0;
-
-/// Returns the unit vector for a compass bearing in egui screen space, where Y points
-/// down. 0° is north, and the bearing increases clockwise.
-#[inline]
-fn compass_unit(deg: f32) -> Vec2 {
-    let r = deg.to_radians();
-    Vec2::new(r.sin(), -r.cos())
-}
 
 /// Draws one curved nav arrow: an arc body with an asymmetric arrowhead at the tip.
 /// `tip_deg` is the compass bearing of the tip, and `motion_cw` selects the

@@ -47,6 +47,25 @@ pub mod fields {
     pub const JOG: usize = 26;
 }
 
+/// The jog's position counts per platter turn on the CDJ-3000.
+pub const JOG_TICKS_PER_REV: f64 = 3240.0;
+
+/// The jog period word of a still platter.
+pub const JOG_PERIOD_STOPPED: u16 = 0xFFFF;
+
+/// The jog period word for a platter turning at `rps` turns a second: the time
+/// between two of its `ticks_per_rev` position counts, in microseconds. A
+/// still or slow platter whose period is not below [`JOG_PERIOD_STOPPED`]
+/// gets [`JOG_PERIOD_STOPPED`], and a very fast turn can round to 0.
+pub fn jog_period(rps: f32, ticks_per_rev: f64) -> u16 {
+    let us = 1.0e6 / (ticks_per_rev * f64::from(rps.abs()));
+    if us.is_finite() && us < f64::from(JOG_PERIOD_STOPPED) {
+        us.round() as u16
+    } else {
+        JOG_PERIOD_STOPPED
+    }
+}
+
 /// The jog wheel as the panel's physics count it: position, velocity and
 /// touch state, in the CDJ-3000 sub-CPU's units (see [`fields::JOG`]).
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
@@ -76,6 +95,12 @@ pub struct PanelState {
     /// Tempo fader travel, `0.0..=1.0`, the centre detent at `0.5`.
     pub tempo: f32,
     pub jog: JogState,
+    /// The second deck's tempo fader on a two-deck unit such as the XDJ-AZ,
+    /// in the units of [`Self::tempo`]. A single player ignores it.
+    pub tempo2: f32,
+    /// The second deck's jog wheel on a two-deck unit. A single player
+    /// ignores it.
+    pub jog2: JogState,
     /// The browse rotary's counter (see [`ROTARY_IDLE`]).
     pub rotary: u16,
     /// A second encoder's counter, such as BEAT LOOP on the CDJ-1500X. A
@@ -94,18 +119,21 @@ pub struct PanelState {
 impl PanelState {
     /// A state with nothing pressed, every control at rest and the power on.
     pub fn at_rest() -> Self {
+        let jog = JogState {
+            pos: 0,
+            vel: 0xffff,
+            touch: 0x00,
+            revs: 0.0,
+            rps: 0.0,
+            touched: false,
+        };
         Self {
             pressed: Vec::new(),
             cleared: Vec::new(),
             tempo: 0.5,
-            jog: JogState {
-                pos: 0,
-                vel: 0xffff,
-                touch: 0x00,
-                revs: 0.0,
-                rps: 0.0,
-                touched: false,
-            },
+            jog,
+            tempo2: 0.5,
+            jog2: jog,
             rotary: ROTARY_IDLE,
             beat_loop: 0,
             direction: Direction::Forward,
@@ -122,13 +150,26 @@ pub trait MisoCodec: Sync + std::fmt::Debug {
     /// button.
     fn button(&self, btn: Btn) -> Option<FrameBit>;
 
-    /// The frame for `state`, CRC included.
-    fn encode(&self, state: &PanelState) -> [u8; MISO_SIZE];
+    /// Where `btn` of deck `deck` (0 for the first deck) sits in the frame,
+    /// on a unit with more than one deck. A single player has only deck 0.
+    fn deck_button(&self, deck: usize, btn: Btn) -> Option<FrameBit> {
+        (deck == 0).then(|| self.button(btn)).flatten()
+    }
+
+    /// The frame length in bytes, CRC included.
+    fn frame_len(&self) -> usize {
+        MISO_SIZE
+    }
+
+    /// The frame for `state`, CRC included, [`Self::frame_len`] bytes long.
+    fn encode(&self, state: &PanelState) -> Vec<u8>;
 }
 
 /// A raw frame bit written as `<byte>:<mask>` (`"12:0x01"`, decimal or
-/// `0x`-prefixed), or `None` if `name` is not one or falls off the frame.
-pub fn raw_bit(name: &str) -> Option<FrameBit> {
+/// `0x`-prefixed), or `None` if `name` is not one or `byte` is not below
+/// `frame_len - 2`. The last two bytes of a single-bus player's frame are its
+/// CRC.
+pub fn raw_bit(name: &str, frame_len: usize) -> Option<FrameBit> {
     let (byte, mask) = name.split_once(':')?;
     let parse = |s: &str| -> Option<u64> {
         match s.strip_prefix("0x") {
@@ -138,7 +179,7 @@ pub fn raw_bit(name: &str) -> Option<FrameBit> {
     };
     let byte = parse(byte)? as usize;
     let mask = u8::try_from(parse(mask)?).ok()?;
-    (byte < MISO_SIZE - 2).then_some((byte, mask))
+    (byte < frame_len.saturating_sub(2)).then_some((byte, mask))
 }
 
 // ── Pieces the encoders share ─────────────────────────────────────────────────
@@ -150,7 +191,7 @@ pub(crate) fn from_idle(idle: &[u8; 62]) -> [u8; MISO_SIZE] {
     f
 }
 
-pub(crate) fn set_bit(f: &mut [u8; MISO_SIZE], (byte, mask): FrameBit, on: bool) {
+pub(crate) fn set_bit(f: &mut [u8], (byte, mask): FrameBit, on: bool) {
     if on {
         f[byte] |= mask;
     } else {
@@ -159,31 +200,31 @@ pub(crate) fn set_bit(f: &mut [u8; MISO_SIZE], (byte, mask): FrameBit, on: bool)
 }
 
 /// Set every bit `state` holds down.
-pub(crate) fn press(f: &mut [u8; MISO_SIZE], state: &PanelState) {
+pub(crate) fn press(f: &mut [u8], state: &PanelState) {
     for &bit in &state.pressed {
         set_bit(f, bit, true);
     }
 }
 
 /// Force low every bit `state` clears.
-pub(crate) fn clear(f: &mut [u8; MISO_SIZE], state: &PanelState) {
+pub(crate) fn clear(f: &mut [u8], state: &PanelState) {
     for &bit in &state.cleared {
         set_bit(f, bit, false);
     }
 }
 
 /// Write `v` at `at`, 16-bit little-endian.
-pub(crate) fn put_le(f: &mut [u8; MISO_SIZE], at: usize, v: u16) {
+pub(crate) fn put_le(f: &mut [u8], at: usize, v: u16) {
     f[at..at + 2].copy_from_slice(&v.to_le_bytes());
 }
 
 /// Write `v` at `at`, 16-bit big-endian.
-pub(crate) fn put_be(f: &mut [u8; MISO_SIZE], at: usize, v: u16) {
+pub(crate) fn put_be(f: &mut [u8], at: usize, v: u16) {
     f[at..at + 2].copy_from_slice(&v.to_be_bytes());
 }
 
 /// Stores the CRC-16/X-25 of the bytes before `at` at offset `at`.
-pub(crate) fn stamp_crc(f: &mut [u8; MISO_SIZE], at: usize, big_endian: bool) {
+pub(crate) fn stamp_crc(f: &mut [u8], at: usize, big_endian: bool) {
     let crc = crc16_x25(&f[..at]);
     if big_endian {
         put_be(f, at, crc);

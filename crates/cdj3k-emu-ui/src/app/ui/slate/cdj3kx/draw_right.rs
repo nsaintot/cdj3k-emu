@@ -2,8 +2,8 @@ use cdj3k_emu_panel::{Btn, Lamp};
 use egui::{FontFamily, FontId, Pos2, Rect, Vec2};
 
 use crate::app::ui::{
-    DoubleBorderSpec, StrokeSpec, COL_BLUE, COL_BTN_OUTLINED_YELLOW, COL_BTN_TEXT, COL_BTN_WHITE,
-    COL_DARK, COL_GREEN, COL_SILVER,
+    condensed_family, key_dims, DoubleBorderSpec, StrokeSpec, COL_BLUE, COL_BTN_OUTLINED_YELLOW,
+    COL_BTN_TEXT, COL_BTN_WHITE, COL_DARK, COL_GREEN, COL_SILVER,
 };
 
 use crate::app::ui::draw_vinyl_speed::{self, VinylSpeedPlacement};
@@ -61,15 +61,15 @@ pub(super) const SYNC_BORDER_ROUNDING: f32 = 25.0;
 pub(super) const SYNC_INST_DOUBLES_U: f32 = 0.269;
 pub(super) const SYNC_INST_DOUBLES_TAB_GAP: f32 = 21.0;
 pub(super) const SYNC_INST_DOUBLES_V: f32 = 0.425;
-pub(super) const SYNC_BTN_WIDTH: f32 = 141.0;
+pub(super) const SYNC_BTN_WIDTH: f32 = key_dims::SYNC_W;
 pub(super) const SYNC_BTN_ASPECT: f32 = 1.205;
 pub(super) const SYNC_BTN_GAP: f32 = 52.0;
 pub(super) const KEY_SYNC_BTN_WIDTH: f32 = 199.0;
 pub(super) const KEY_SYNC_BTN_ASPECT_RATIO: f32 = 2.76;
 pub(super) const KEY_SYNC_V_OFFSET: f32 = 0.0157;
-pub(super) const SYNC_FONT_SIZE: f32 = 28.0;
-pub(super) const SYNC_MASTER_BTN_LABEL_NUDGE_Y: f32 = -5.0;
-pub(super) const SYNC_MASTER_FONT_SIZE: f32 = 34.0;
+pub(super) const SYNC_FONT_SIZE: f32 = key_dims::SYNC_FONT;
+pub(super) const SYNC_MASTER_BTN_LABEL_NUDGE_Y: f32 = key_dims::SYNC_MASTER_NUDGE;
+pub(super) const SYNC_MASTER_FONT_SIZE: f32 = key_dims::SYNC_MASTER_FONT;
 pub(super) const SYNC_INNER_STROKE: f32 = 1.0;
 pub(super) const SYNC_OUTER_STROKE: f32 = 2.0;
 pub(super) const SYNC_BORDER_GAP: f32 = 2.0;
@@ -149,9 +149,13 @@ pub(super) fn draw_right_sections(
     // ── Static labels and chrome (rebuilt only on resize) ─────────────────
     let ppp = ui.ctx().pixels_per_point();
     let ctx = ui.ctx().clone();
-    app.frame_shape_count += app.caches.right_statics.paint(p, layout, ppp, |list| {
-        statics::collect_right_statics(list, &ctx, layout);
-    });
+    app.frame_shape_count += app
+        .inputs
+        .caches
+        .right_statics
+        .paint(p, layout, ppp, |list| {
+            statics::collect_right_statics(list, &ctx, layout);
+        });
 
     nav_rotary::draw_nav_rotary(app, ui, p, layout);
     draw_vinyl_speed::draw_vinyl_speed_adj(app, ui, p, layout, VINYL_SPEED_PLACE);
@@ -250,7 +254,7 @@ fn draw_sync(app: &mut CdjApp, ui: &mut egui::Ui, layout: &UiScale) {
     let key_sync_led = app.mosi().lit(Lamp::KeySync);
 
     let master_nudge = Vec2::new(0.0, layout.sc(SYNC_MASTER_BTN_LABEL_NUDGE_Y));
-    let condensed = FontFamily::Name(cdj3k_emu_platform::fonts::NIMBUS_SANS_CONDENSED.into());
+    let condensed = condensed_family();
     let lit = |on: bool, color| if on { color } else { COL_BTN_TEXT };
     let rows = [
         (

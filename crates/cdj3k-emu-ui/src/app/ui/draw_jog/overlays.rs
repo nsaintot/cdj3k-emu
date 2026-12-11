@@ -71,7 +71,7 @@ impl CdjApp {
         let dot_rad = layout.sc(JOG_GRIP_DOT_RADIAL_SPREAD_REF);
         let dot_tan = layout.sc(JOG_GRIP_DOT_TANGENT_SPREAD_REF);
         let key = (q(ox), q(oy), q(scale), angle_q);
-        let grip_shapes = self.caches.grip.get_or_build(key, |out| {
+        let grip_shapes = self.inputs.caches.grip.get_or_build(key, |out| {
             collect_pitchbend_grip(
                 out,
                 center,
@@ -119,7 +119,7 @@ impl CdjApp {
             let core_stroke = layout.sc(JOG_RING_LIGHT_CORE_STROKE_REF);
             let glow_spread = layout.sc(JOG_RING_LIGHT_GLOW_SPREAD_REF);
             let inner_spread = layout.sc(JOG_RING_LIGHT_INNER_SPREAD_REF);
-            let shapes = self.caches.jog_ring_lights.get_or_build(key, |out| {
+            let shapes = self.inputs.caches.jog_ring_lights.get_or_build(key, |out| {
                 collect_jog_ring_lights(
                     out,
                     center,
@@ -157,9 +157,13 @@ impl CdjApp {
         }
         let ppp_q = (ctx.pixels_per_point() * 100.0).round() as i32;
         let key = (q(ox), q(oy), q(scale), ppp_q, color_bytes);
-        let shapes = self.caches.jog_corner_labels.get_or_build(key, |out| {
-            collect_jog_corner_labels(out, ctx, center, layout, colors);
-        });
+        let shapes = self
+            .inputs
+            .caches
+            .jog_corner_labels
+            .get_or_build(key, |out| {
+                collect_jog_corner_labels(out, ctx, center, layout, colors);
+            });
         self.frame_shape_count += shapes.len() as u64;
         p.extend(shapes.iter().cloned());
     }

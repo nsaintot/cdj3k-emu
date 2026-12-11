@@ -240,7 +240,8 @@ static int usb_files_open(void)
 }
 
 /* Read the mount points under /media/usb/sd* in mount order. Returns the
- * count; *nested is set when one of them lies inside another. */
+ * count; *nested is set when one of them lies inside another, such as the
+ * streaming cache directories that the XDJ-AZ binds onto the drive. */
 static int usb_mounts(char mnts[][MNT_PATH_MAX], int max, int *nested)
 {
     *nested = 0;

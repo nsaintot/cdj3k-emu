@@ -1,4 +1,5 @@
-//! Add a per-unit keyslot to a CDJ-3000X `cabinet.img`.
+//! Add a per-unit keyslot to a deck's `cabinet.img`, such as the CDJ-3000X's
+//! or the XDJ-AZ's.
 //!
 //! The cabinet carries the Widevine material and the Device Library Plus key
 //! file. Every deck's copy comes from the container the firmware ships as
@@ -37,7 +38,7 @@ pub enum RekeyError {
     /// Not a LUKS1 container, or too short to hold the header.
     NotLuks1,
     /// No active keyslot opened with the factory passphrase, so the master
-    /// key could not be recovered. Either the image is not a CDJ-3000X
+    /// key could not be recovered. Either the image is not the deck's
     /// cabinet, or the seed came from a different firmware.
     VendorSlotLocked,
     /// The header declares a cipher, mode or hash this code does not handle.
@@ -315,7 +316,7 @@ fn add_keyslot_with(
     let layout = Luks1Layout::parse(image)?;
 
     // Recover the master key from a factory slot. This yields the key to wrap
-    // into the new slot and proves that the container is a CDJ-3000X cabinet.
+    // into the new slot and proves that the container is the deck's cabinet.
     let master_key = unlock(&layout, image, vendor_passphrase)?;
 
     let index = layout

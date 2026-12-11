@@ -7,7 +7,8 @@
 # prints "can't read /tmp/testmode" and exits without launching the app.
 #
 # subucom_virt.ko registers that device: /dev/subucom_spi1.0, or
-# /dev/subucom_spi3.0 for model=cdj1500x.
+# /dev/subucom_spi3.0 for model=cdj1500x. For model=xdjaz it registers the
+# XDJ-AZ's four buses, /dev/subucom_spi1.0, spi2.0, spi3.0 and spi5.0.
 # This service must complete before pre-setting.service runs.
 set -euo pipefail
 : "${ROOTFS:?ROOTFS must be set by dispatcher}"
