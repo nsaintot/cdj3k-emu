@@ -1,3 +1,4 @@
+pub mod atcfw;
 pub mod cpio;
 pub mod extract;
 pub mod file_mode;

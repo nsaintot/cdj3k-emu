@@ -11,6 +11,8 @@ publish.workspace = true
 [dependencies]
 # LUKS1 decryption uses AES-XTS or AES-CBC, with PBKDF2 key derivation.
 aes = "0.8"
+# AES-256-GCM for the v1.83+ ATCFW001 firmware container (see atcfw.rs).
+aes-gcm = "0.10"
 cbc = "0.1"
 xts-mode = "0.5"
 pbkdf2 = { version = "0.12", features = ["hmac"] }

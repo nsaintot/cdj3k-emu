@@ -137,6 +137,43 @@ pub fn extract_kernel(
         }
     };
 
+    // v1.83+ wraps images.tar.gz in the signed+encrypted ATCFW001 container;
+    // v1.41 and earlier ship plain gzip, which passes through untouched. The
+    // decryption key is not shipped with the emulator: it is carved at install
+    // time from the plaintext `Updater` binary Pioneer leaves at the root of
+    // this same UPD, so nothing but the user's own firmware is needed.
+    let tar_gz_data = if crate::atcfw::is_atcfw(&tar_gz_data) {
+        log("[kernel] images.tar.gz is an ATCFW001 container (v1.83+); deriving its key from the UPD's Updater.");
+        let _ = iso.seek(SeekFrom::Start(0));
+        let updater = read_iso_file(&mut iso, "UPDATER").map_err(|_| {
+            ExtractError::BadIso(
+                "v1.83 ATCFW firmware, but no Updater at the UPD root to derive the key from",
+            )
+        })?;
+        let ikm = crate::atcfw::ikm_from_updater(&updater).map_err(|_| {
+            ExtractError::BadIso("could not derive the ATCFW001 key from this UPD's Updater")
+        })?;
+        crate::atcfw::unwrap_if_atcfw(tar_gz_data, &ikm).map_err(|e| {
+            ExtractError::BadIso(match e {
+                crate::atcfw::AtcfwError::AuthFailed(_) => {
+                    "ATCFW001 firmware did not authenticate with the key derived from this UPD (unsupported firmware version?)"
+                }
+                _ => "ATCFW001 firmware container is malformed",
+            })
+        })?
+    } else {
+        tar_gz_data
+    };
+    log(&format!(
+        "[kernel] images.tar.gz is {} ({} MB).",
+        if tar_gz_data.starts_with(&[0x1f, 0x8b, 0x08]) {
+            "plain gzip"
+        } else {
+            "an unexpected format"
+        },
+        tar_gz_data.len() / 1_048_576
+    ));
+
     extract_image_from_tar_gz(&tar_gz_data, out_path, &log)?;
     Ok(())
 }
